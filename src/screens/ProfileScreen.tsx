@@ -39,10 +39,11 @@ import {
   getAuthFailureMessageKey,
 } from '../lib/authFlow';
 import PropertyCard from '../components/PropertyCard';
+import SmartAlertsPanel from '../components/SmartAlertsPanel';
 import { THEME_PALETTES } from '../theme/colors';
 import { isPublicProperty } from '../utils/propertyVisibility';
 import { logger } from '../lib/logger';
-import { formatPrice } from '../utils/format';
+import { formatPriceTagValue } from '../components/ui/PriceTag';
 import type { ThemeMode } from '../theme/colors';
 import { baseStyles } from './ProfileScreen.styles';
 import { getNetlifeUrl, getOfficialWebsiteUrl, openSecureExternalUrl } from '../constants/appConfig';
@@ -84,6 +85,7 @@ const ProfileScreen: React.FC = () => {
     logoutUser,
     setSearchQuery,
     setFilterType,
+    setActiveSearchCriteria,
     resetFilters,
     setFilters,
     theme: selectedTheme,
@@ -162,6 +164,13 @@ const ProfileScreen: React.FC = () => {
     setSearchQuery(saved.query);
     setFilterType(saved.type);
     setFilters(saved.filters);
+    setActiveSearchCriteria(saved.criteria ?? {
+      residualQuery: saved.query,
+      city: null,
+      neighborhood: null,
+      isInterpreted: false,
+      transactionIntent: null,
+    });
     InteractionManager.runAfterInteractions(() =>
       navigation.navigate('MainTabs', { screen: 'Home' })
     );
@@ -171,6 +180,7 @@ const ProfileScreen: React.FC = () => {
     resetFilters();
     setSearchQuery(query);
     setFilterType('ALL');
+    setActiveSearchCriteria(null);
     InteractionManager.runAfterInteractions(() =>
       navigation.navigate('MainTabs', { screen: 'Home' })
     );
@@ -195,6 +205,9 @@ const ProfileScreen: React.FC = () => {
 
   const resolveAuthError = (code: string) => {
     const message = (code || '').toLowerCase();
+    const failureKind = getAuthFailureKind(new Error(message));
+    if (failureKind === 'configuration') return t('profile_auth_config');
+    if (failureKind === 'network') return t('profile_auth_network');
     if (message.includes('already') || message.includes('exists') || message.includes('registered')) {
       return t('profile_auth_email_exists');
     }
@@ -230,39 +243,42 @@ const ProfileScreen: React.FC = () => {
     }
     setAuthError('');
     setAuthLoading(true);
-    if (authMode === 'login') {
-      const result = await loginUser(authEmail, authPassword);
-      if (!result.ok) {
-        setAuthError(resolveAuthError(result.code));
-        setAuthLoading(false);
+    try {
+      if (authMode === 'login') {
+        const result = await loginUser(authEmail, authPassword);
+        if (!result.ok) {
+          setAuthError(resolveAuthError(result.code));
+          return;
+        }
         return;
       }
+      const result = await registerUser({
+        name: authName,
+        email: authEmail,
+        phone: authPhone,
+        password: authPassword,
+        wantsAgentAccess,
+      });
+      if (!result.ok) {
+        setAuthError(resolveAuthError(result.code));
+        return;
+      }
+      setAuthName('');
+      setAuthPhone('');
+      setAuthPassword('');
+      setAuthPasswordConfirmation('');
+      setWantsAgentAccess(false);
+      setAuthNotice(
+        result.confirmationRequired
+          ? t('profile_auth_registration_confirm_email')
+          : t('profile_auth_registration_success')
+      );
+    } catch (error) {
+      logger.error('Email authentication failed.', { failureKind: getAuthFailureKind(error) });
+      setAuthError(resolveAuthError(error instanceof Error ? error.message : ''));
+    } finally {
       setAuthLoading(false);
-      return;
     }
-    const result = await registerUser({
-      name: authName,
-      email: authEmail,
-      phone: authPhone,
-      password: authPassword,
-      wantsAgentAccess,
-    });
-    if (!result.ok) {
-      setAuthError(resolveAuthError(result.code));
-      setAuthLoading(false);
-      return;
-    }
-    setAuthName('');
-    setAuthPhone('');
-    setAuthPassword('');
-    setAuthPasswordConfirmation('');
-    setWantsAgentAccess(false);
-    setAuthNotice(
-      result.confirmationRequired
-        ? t('profile_auth_registration_confirm_email')
-        : t('profile_auth_registration_success')
-    );
-    setAuthLoading(false);
   };
 
   const handleResetPassword = async () => {
@@ -289,11 +305,7 @@ const ProfileScreen: React.FC = () => {
   const handleGoogleAuth = async () => {
     setAuthError('');
     if (!isSupabaseConfigured) {
-      setAuthError(t(
-        Platform.OS === 'web'
-          ? 'profile_auth_google_config'
-          : 'profile_auth_google_failed'
-      ));
+      setAuthError(t('profile_auth_google_config'));
       return;
     }
     setAuthLoading(true);
@@ -332,11 +344,7 @@ const ProfileScreen: React.FC = () => {
     } catch (error) {
       const failureKind = getAuthFailureKind(error);
       logger.error(`Google sign-in failed while ${authStage}.`, { failureKind });
-      setAuthError(t(
-        Platform.OS === 'web'
-          ? getAuthFailureMessageKey(error)
-          : 'profile_auth_google_failed'
-      ));
+      setAuthError(t(getAuthFailureMessageKey(error)));
     } finally {
       setAuthLoading(false);
     }
@@ -1053,6 +1061,8 @@ const ProfileScreen: React.FC = () => {
           </View>
         </Animated.View>
 
+        {currentUser ? <SmartAlertsPanel /> : null}
+
         {/* ── Carte Netlife (visible uniquement si l'URL est configurée) ── */}
         {(() => {
           const netlifeUrl = getNetlifeUrl();
@@ -1516,7 +1526,7 @@ const ProfileScreen: React.FC = () => {
                           {property.title}
                         </Text>
                         <Text style={[styles.agentListingPrice, theme === 'dark' && styles.textLight]}>
-                          {formatPrice(property.price)}
+                          {formatPriceTagValue(property.price, property.currency)}
                         </Text>
                         <Text style={[styles.agentListingMeta, theme === 'dark' && styles.textMutedDark]}>
                           {t('profile_agent_listing_views')}: {propertyStats[property.id]?.views ?? 0}

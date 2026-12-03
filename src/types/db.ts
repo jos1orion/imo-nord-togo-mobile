@@ -15,6 +15,7 @@ export interface PropertyRow {
   description: string | null;
   type: PropertyType;
   price: number | string | null;
+  currency?: string | null;
   location: string | null;
   neighborhood: string | null;
   area: number | null;

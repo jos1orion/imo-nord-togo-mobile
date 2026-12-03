@@ -4,10 +4,10 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  FlatList,
   Pressable,
   TouchableOpacity,
   Dimensions,
+  useWindowDimensions,
   Linking,
   StatusBar,
   Platform,
@@ -19,30 +19,43 @@ import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { useApp } from '../context/AppContext';
+import { useSmartGuideTrigger } from '../context/SmartGuideContext';
 import { shareContent } from '../lib/shareContent';
 import { logger } from '../lib/logger';
 import { useThemeColors, useThemedStyles } from '../theme/useThemedStyles';
 import { PROPERTY_TYPE_COLORS } from '../types';
-import { formatPrice } from '../utils/format';
 import { getOfficialWebsiteUrl } from '../constants/appConfig';
 import { RootStackParamList } from '../../App';
-import COLORS from '../theme/colors';
+import { COLORS } from '../theme/colors';
 import { canViewProperty, isPublicProperty } from '../utils/propertyVisibility';
 import { RADIUS, SPACING } from '../theme/spacing';
 import { typography } from '../theme/typography';
+import { FullscreenImageViewer, PriceTag, formatPriceTagValue } from '../components/ui';
 import PropertyImage from '../components/ui/PropertyImage';
+import { SmartGuideFloatingButton } from '../components/SmartGuideFloatingButton';
 
 const { width } = Dimensions.get('window');
+const CONTENT_MAX_WIDTH = 1040;
+const DESKTOP_GUTTER_THRESHOLD = 1360;
 
 type NavigationProp = StackNavigationProp<RootStackParamList>;
 type DetailRouteProp = RouteProp<RootStackParamList, 'PropertyDetail'>;
 
 const PropertyDetailScreen: React.FC = () => {
+  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
   const styles = useThemedStyles(baseStyles);
   const themeColors = useThemeColors();
   const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
   const route = useRoute<DetailRouteProp>();
+  const openSmartGuide = useSmartGuideTrigger();
+  const isLargeViewport = viewportWidth >= 768;
+  const galleryWidth = Math.min(viewportWidth, CONTENT_MAX_WIDTH);
+  const galleryHeight = viewportWidth >= 1024 ? 500 : viewportWidth >= 768 ? 420 : 300;
+  const isCompactMobile = viewportWidth < 380;
+  const isSmallMobile = viewportWidth < 420;
+  const showInlineSmartGuide = viewportWidth < DESKTOP_GUTTER_THRESHOLD;
+  const [now] = useState(() => Date.now());
   const {
     properties,
     clients,
@@ -69,19 +82,43 @@ const PropertyDetailScreen: React.FC = () => {
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
-  const imageScrollRef = useRef<ScrollView>(null);
-  const viewerScrollRef = useRef<FlatList<string>>(null);
-
-  useEffect(() => {
-    if (!property) return;
-    trackPropertyView(property.id);
-  }, [property?.id, trackPropertyView]);
-
-  useEffect(() => {
-    if (!property) return;
+  const [trackedPropertyId, setTrackedPropertyId] = useState(property?.id);
+  if (property?.id !== trackedPropertyId) {
+    setTrackedPropertyId(property?.id);
     setActiveImageIndex(0);
     setViewerIndex(0);
-  }, [property?.id]);
+  }
+  const imageScrollRef = useRef<ScrollView>(null);
+  const programmaticScrollRef = useRef(false);
+  const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeImageIndexRef = useRef(0);
+
+  useEffect(() => {
+    activeImageIndexRef.current = activeImageIndex;
+  }, [activeImageIndex]);
+
+  useEffect(() => () => {
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+  }, []);
+
+  const currentPropertyId = property?.id;
+  useEffect(() => {
+    if (!currentPropertyId) return;
+    trackPropertyView(currentPropertyId);
+  }, [currentPropertyId, trackPropertyView]);
+
+  useEffect(() => {
+    programmaticScrollRef.current = true;
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+    imageScrollRef.current?.scrollTo({
+      x: activeImageIndexRef.current * galleryWidth,
+      y: 0,
+      animated: false,
+    });
+    programmaticTimerRef.current = setTimeout(() => {
+      programmaticScrollRef.current = false;
+    }, 150);
+  }, [galleryWidth]);
 
   const agentPhone = useMemo(() => {
     if (!property) return '';
@@ -97,14 +134,10 @@ const PropertyDetailScreen: React.FC = () => {
     ];
     return candidates.find(phone => typeof phone === 'string' && phone.trim().length > 0)?.trim() ?? '';
   }, [
-    property?.contactPhone,
-    property?.client?.phone,
-    property?.clientId,
-    property?.ownerId,
+    property,
     clients,
     users,
-    currentUser?.id,
-    currentUser?.phone,
+    currentUser,
   ]);
 
   const similarProperties = useMemo(() => {
@@ -112,14 +145,7 @@ const PropertyDetailScreen: React.FC = () => {
     return properties
       .filter(p => isPublicProperty(p) && p.id !== property.id && p.type === property.type)
       .slice(0, 6);
-  }, [properties, property?.id, property?.type]);
-
-  useEffect(() => {
-    if (!viewerOpen) return;
-    requestAnimationFrame(() => {
-      viewerScrollRef.current?.scrollToIndex({ index: viewerIndex, animated: false });
-    });
-  }, [viewerOpen, viewerIndex]);
+  }, [properties, property]);
 
   if (!property || !canViewProperty(property, currentUser?.id)) {
     return (
@@ -203,7 +229,7 @@ const PropertyDetailScreen: React.FC = () => {
         : getOfficialWebsiteUrl()}/property/${encodeURIComponent(property.id)}`;
       const result = await shareContent({
         title: property.title,
-        message: `${property.title} - ${formatPrice(property.price)} - ${locationLabel}\n${shareUrl}`,
+        message: `${property.title} - ${formatPriceTagValue(property.price, property.currency)} - ${locationLabel}\n${shareUrl}`,
         url: shareUrl,
       });
       if (result !== 'cancelled') {
@@ -235,7 +261,7 @@ const PropertyDetailScreen: React.FC = () => {
   const images = (property.images || []).filter(isValidImage);
   const displayImages = images.length > 0 ? images : [''];
   const createdTime = new Date(property.createdAt).getTime();
-  const isNew = Number.isFinite(createdTime) && Date.now() - createdTime < 7 * 24 * 60 * 60 * 1000;
+  const isNew = Number.isFinite(createdTime) && now - createdTime < 7 * 24 * 60 * 60 * 1000;
   const isVerified = (property.listingStatus ?? 'approved') === 'approved';
   const isOwner = Boolean(currentUser?.id && property.ownerId === currentUser.id);
 
@@ -283,17 +309,75 @@ const PropertyDetailScreen: React.FC = () => {
       },
     ]);
   };
+  const resolveSwipeIndex = (offsetX: number, itemWidth: number) => {
+    if (itemWidth <= 0 || displayImages.length <= 1) return 0;
+    return Math.max(0, Math.min(displayImages.length - 1, Math.round(offsetX / itemWidth)));
+  };
+
   const openViewerAt = (index: number) => {
-    setViewerIndex(index);
+    if (Platform.OS === 'web' && typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    const safeIndex = Math.max(0, Math.min(displayImages.length - 1, index));
+    activeImageIndexRef.current = safeIndex;
+    setActiveImageIndex(safeIndex);
+    setViewerIndex(safeIndex);
+    scrollMainGallery(safeIndex, false);
     setViewerOpen(true);
   };
 
+  const scrollMainGallery = (index: number, animated: boolean) => {
+    const shouldAnimate = animated && Platform.OS !== 'web';
+    programmaticScrollRef.current = true;
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+    imageScrollRef.current?.scrollTo({ x: index * galleryWidth, y: 0, animated: shouldAnimate });
+    programmaticTimerRef.current = setTimeout(() => {
+      programmaticScrollRef.current = false;
+    }, shouldAnimate ? 420 : Platform.OS === 'web' ? 250 : 150);
+  };
+
+  const closeViewer = () => {
+    const lockedIndex = activeImageIndexRef.current;
+    programmaticScrollRef.current = true;
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+    setViewerOpen(false);
+    setActiveImageIndex(lockedIndex);
+    setViewerIndex(lockedIndex);
+    requestAnimationFrame(() => {
+      scrollMainGallery(lockedIndex, false);
+    });
+  };
+
+  const handleViewerIndexChange = (nextIndex: number) => {
+    const safeIndex = Math.max(0, Math.min(displayImages.length - 1, nextIndex));
+    activeImageIndexRef.current = safeIndex;
+    setViewerIndex(safeIndex);
+    setActiveImageIndex(safeIndex);
+    scrollMainGallery(safeIndex, false);
+  };
+
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        Platform.OS === 'web' && { height: viewportHeight, maxHeight: viewportHeight, overflow: 'hidden' },
+      ]}
+    >
       <StatusBar barStyle="light-content" />
 
+      <ScrollView
+        style={styles.mainScroll}
+        contentContainerStyle={styles.mainScrollContent}
+        showsVerticalScrollIndicator={false}
+      >
       {/* Header Image */}
-      <View style={styles.imageContainer}>
+      <View
+        style={[
+          styles.imageContainer,
+          isLargeViewport && styles.imageContainerDesktop,
+          { width: galleryWidth, height: galleryHeight },
+        ]}
+      >
         <ScrollView
           ref={imageScrollRef}
           horizontal
@@ -301,68 +385,107 @@ const PropertyDetailScreen: React.FC = () => {
           showsHorizontalScrollIndicator={false}
           nestedScrollEnabled
           decelerationRate="fast"
-          snapToInterval={width}
+          snapToInterval={galleryWidth}
           snapToAlignment="start"
+          style={styles.galleryScroll}
+          contentContainerStyle={styles.galleryScrollContent}
           onScroll={event => {
-            const index = Math.round(event.nativeEvent.contentOffset.x / width);
+            if (programmaticScrollRef.current || viewerOpen) return;
+            const index = resolveSwipeIndex(event.nativeEvent.contentOffset.x, galleryWidth);
+            activeImageIndexRef.current = index;
             setActiveImageIndex(index);
+            setViewerIndex(index);
           }}
           onMomentumScrollEnd={event => {
-            const index = Math.round(event.nativeEvent.contentOffset.x / width);
+            if (programmaticScrollRef.current || viewerOpen) return;
+            const index = resolveSwipeIndex(event.nativeEvent.contentOffset.x, galleryWidth);
+            activeImageIndexRef.current = index;
             setActiveImageIndex(index);
+            setViewerIndex(index);
           }}
           scrollEventThrottle={16}
           >
             {displayImages.map((uri, index) => (
               <Pressable
                 key={`${uri}-${index}`}
+                style={{ width: galleryWidth, height: galleryHeight }}
                 onPress={() => openViewerAt(index)}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={`${property.title}, ${index + 1}/${displayImages.length}`}
+                accessibilityState={{ selected: index === activeImageIndex }}
+                testID={`detail-image-slide-${index}`}
               >
                 <PropertyImage
                   uri={uri}
-                  style={styles.image}
+                  style={[styles.image, { width: galleryWidth, height: galleryHeight }]}
+                  resizeMode={isLargeViewport ? 'contain' : 'cover'}
                 />
               </Pressable>
             ))}
           </ScrollView>
-        <View style={styles.imageOverlay}>
-          <TouchableOpacity style={styles.backButton} onPress={handleGoBack}>
+        <View
+          style={[styles.imageOverlay, { paddingTop: Math.max(insets.top + 12, 16) }]}
+          pointerEvents="box-none"
+        >
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={handleGoBack}
+            accessibilityRole="button"
+            accessibilityLabel={t('back')}
+          >
             <Ionicons name="arrow-back" size={24} color={themeColors.onSurface} />
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.favoriteButton, favorite && styles.favoriteButtonActive]}
-            onPress={() => {
-              void toggleFavorite(property.id).catch(error => {
-                Alert.alert(t('error'), error instanceof Error ? error.message : t('error'));
-              });
-            }}
-          >
-            <Ionicons name={favorite ? 'heart' : 'heart-outline'} size={20} color={favorite ? themeColors.danger : themeColors.onSurface} />
-          </TouchableOpacity>
+          <View style={styles.overlayRightActions} pointerEvents="box-none">
+            <View style={[styles.typeBadge, { backgroundColor: PROPERTY_TYPE_COLORS[property.type] }]}>
+              <Text style={styles.typeText} numberOfLines={1}>{tType(property.type)}</Text>
+            </View>
 
-          <View style={[styles.typeBadge, { backgroundColor: PROPERTY_TYPE_COLORS[property.type] }]}>
-            <Text style={styles.typeText}>{tType(property.type)}</Text>
+            <TouchableOpacity
+              style={[styles.favoriteButton, favorite && styles.favoriteButtonActive]}
+              accessibilityRole="button"
+              accessibilityLabel={favorite ? t('a11y_remove_favorite') : t('a11y_add_favorite')}
+              onPress={() => {
+                void toggleFavorite(property.id).catch(error => {
+                  Alert.alert(t('error'), error instanceof Error ? error.message : t('error'));
+                });
+              }}
+            >
+              <Ionicons name={favorite ? 'heart' : 'heart-outline'} size={20} color={favorite ? themeColors.danger : themeColors.onSurface} />
+            </TouchableOpacity>
           </View>
         </View>
         {displayImages.length > 1 && (
-          <View style={styles.imageDots}>
+          <View
+            style={[styles.imageDots, isLargeViewport && styles.imageDotsDesktop]}
+            pointerEvents="none"
+            testID="detail-image-dots"
+          >
             {displayImages.map((_, index) => (
               <View
                 key={`dot-${index}`}
                 style={[styles.imageDot, index === activeImageIndex && styles.imageDotActive]}
+                testID={`detail-image-dot-${index}`}
               />
             ))}
           </View>
         )}
-        <View style={styles.imageCounter}>
+        <View
+          style={[styles.imageCounter, isLargeViewport && styles.imageCounterDesktop]}
+          pointerEvents="none"
+          accessible
+          accessibilityRole="text"
+          accessibilityLabel={`${activeImageIndex + 1}/${displayImages.length}`}
+          testID="detail-image-counter"
+        >
           <Text style={styles.imageCounterText}>{activeImageIndex + 1}/{displayImages.length}</Text>
         </View>
       </View>
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+      <View style={[styles.content, isLargeViewport && styles.contentDesktop]}>
+        <View style={styles.contentInner}>
         {displayImages.length > 1 && (
-          <View style={styles.thumbsRow}>
+          <View style={styles.thumbsRow} testID="detail-thumbs-row">
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {displayImages.map((uri, index) => (
                 <TouchableOpacity
@@ -371,9 +494,15 @@ const PropertyDetailScreen: React.FC = () => {
                     styles.thumbWrapper,
                     index === activeImageIndex && styles.thumbWrapperActive,
                   ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${property.title}, ${index + 1}/${displayImages.length}`}
+                  accessibilityState={{ selected: index === activeImageIndex }}
+                  testID={`detail-thumb-${index}`}
                   onPress={() => {
+                    activeImageIndexRef.current = index;
                     setActiveImageIndex(index);
-                    imageScrollRef.current?.scrollTo({ x: index * width, y: 0, animated: true });
+                    setViewerIndex(index);
+                    scrollMainGallery(index, true);
                   }}
                 >
                   <PropertyImage
@@ -400,7 +529,12 @@ const PropertyDetailScreen: React.FC = () => {
                 {t('property_location_privacy')}
               </Text>
             </View>
-            <Text style={styles.detailPrice}>{formatPrice(property.price)}</Text>
+            <PriceTag
+              price={property.price}
+              currency={property.currency}
+              size="lg"
+              style={styles.detailPrice}
+            />
           </View>
 
           <View style={styles.badgeRow}>
@@ -430,26 +564,28 @@ const PropertyDetailScreen: React.FC = () => {
             </View>
           </View>
 
-          <View style={styles.detailStats}>
-            {property.bedrooms !== undefined && (
-              <View style={styles.detailStat}>
-                <Ionicons name="bed" size={16} color={themeColors.primary} />
-                <Text style={styles.detailStatText}>{property.bedrooms} {t('property_bedrooms')}</Text>
-              </View>
-            )}
-            {property.bathrooms !== undefined && (
-              <View style={styles.detailStat}>
-                <Ionicons name="water" size={16} color={themeColors.primary} />
-                <Text style={styles.detailStatText}>{property.bathrooms} {t('property_bathrooms')}</Text>
-              </View>
-            )}
-            {property.area !== undefined && (
-              <View style={styles.detailStat}>
-                <Ionicons name="resize" size={16} color={themeColors.primary} />
-                <Text style={styles.detailStatText}>{property.area} m2</Text>
-              </View>
-            )}
-          </View>
+          {(property.bedrooms !== undefined || property.bathrooms !== undefined || property.area !== undefined) && (
+            <View style={styles.detailStats}>
+              {property.bedrooms !== undefined && (
+                <View style={styles.detailStat}>
+                  <Ionicons name="bed" size={16} color={themeColors.primary} />
+                  <Text style={styles.detailStatText}>{property.bedrooms} {t('property_bedrooms')}</Text>
+                </View>
+              )}
+              {property.bathrooms !== undefined && (
+                <View style={styles.detailStat}>
+                  <Ionicons name="water" size={16} color={themeColors.primary} />
+                  <Text style={styles.detailStatText}>{property.bathrooms} {t('property_bathrooms')}</Text>
+                </View>
+              )}
+              {property.area !== undefined && (
+                <View style={styles.detailStat}>
+                  <Ionicons name="resize" size={16} color={themeColors.primary} />
+                  <Text style={styles.detailStatText}>{property.area} m2</Text>
+                </View>
+              )}
+            </View>
+          )}
 
           <View style={styles.detailActions}>
             <TouchableOpacity style={styles.primaryCta} onPress={handleContactAgent}>
@@ -516,47 +652,86 @@ const PropertyDetailScreen: React.FC = () => {
       </View>
 
         {/* Amenities */}
-        <View style={styles.section}>
-        <Text style={styles.sectionTitle}>{t('amenities')}</Text>
-          <View style={styles.amenities}>
-            {property.amenities.map((amenity, index) => (
-              <View key={index} style={styles.amenityChip}>
-                <Ionicons name="checkmark-circle" size={16} color={themeColors.primary} />
-                <Text style={styles.amenityText}>{amenity}</Text>
-              </View>
-            ))}
+        {property.amenities.length > 0 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>{t('amenities')}</Text>
+            <View style={styles.amenities}>
+              {property.amenities.map((amenity, index) => (
+                <View key={index} style={styles.amenityChip}>
+                  <Ionicons name="checkmark-circle" size={16} color={themeColors.primary} />
+                  <Text style={styles.amenityText}>{amenity}</Text>
+                </View>
+              ))}
+            </View>
           </View>
-        </View>
+        )}
 
         {/* Contact Agency */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>{t('contact')}</Text>
           <Text style={styles.contactNote}>{t('property_contact_hint')}</Text>
-          <View style={styles.contactButtons}>
+          <View style={[styles.contactButtons, isSmallMobile && styles.contactButtonsCompact]}>
             <TouchableOpacity
-              style={[styles.contactButton, styles.contactButtonPrimary]}
+              style={[
+                styles.contactButton,
+                styles.contactButtonPrimary,
+                isSmallMobile && styles.contactButtonCompact,
+              ]}
+              accessibilityRole="button"
               onPress={handleContactAgent}
             >
-              <Ionicons name="call" size={18} color={themeColors.white} />
-              <Text style={[styles.contactButtonText, styles.contactButtonTextOnPrimary]}>
-                {t('call_agency')}
+              <Ionicons name="call" size={isSmallMobile ? 16 : 18} color={themeColors.white} />
+              <Text
+                style={[
+                  styles.contactButtonText,
+                  styles.contactButtonTextOnPrimary,
+                  isSmallMobile && styles.contactButtonTextCompact,
+                ]}
+                numberOfLines={1}
+              >
+                {isSmallMobile ? t('call') : t('call_agency')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.contactButton, styles.contactButtonAccent]}
+              style={[
+                styles.contactButton,
+                styles.contactButtonAccent,
+                isSmallMobile && styles.contactButtonCompact,
+              ]}
+              accessibilityRole="button"
               onPress={handleWhatsApp}
             >
-              <Ionicons name="logo-whatsapp" size={18} color={themeColors.white} />
-              <Text style={[styles.contactButtonText, styles.contactButtonTextOnPrimary]}>
+              <Ionicons name="logo-whatsapp" size={isSmallMobile ? 16 : 18} color={themeColors.white} />
+              <Text
+                style={[
+                  styles.contactButtonText,
+                  styles.contactButtonTextOnPrimary,
+                  isSmallMobile && styles.contactButtonTextCompact,
+                ]}
+                numberOfLines={1}
+              >
                 WhatsApp
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.contactButton, styles.contactButtonGhost]}
+              style={[
+                styles.contactButton,
+                styles.contactButtonGhost,
+                isSmallMobile && styles.contactButtonCompact,
+              ]}
+              accessibilityRole="button"
               onPress={handleShare}
             >
-              <Ionicons name="share-social" size={18} color={themeColors.primary} />
-              <Text style={styles.contactButtonText}>{t('share')}</Text>
+              <Ionicons name="share-social" size={isSmallMobile ? 16 : 18} color={themeColors.primary} />
+              <Text
+                style={[
+                  styles.contactButtonText,
+                  isSmallMobile && styles.contactButtonTextCompact,
+                ]}
+                numberOfLines={1}
+              >
+                {t('share')}
+              </Text>
             </TouchableOpacity>
           </View>
 
@@ -576,7 +751,7 @@ const PropertyDetailScreen: React.FC = () => {
                         style={styles.similarImage}
                       />
                       <Text style={styles.similarTitle}>{item.title}</Text>
-                      <Text style={styles.similarPrice}>{formatPrice(item.price)}</Text>
+                      <PriceTag price={item.price} currency={item.currency} size="sm" />
                     </TouchableOpacity>
                   </View>
                 );
@@ -585,57 +760,66 @@ const PropertyDetailScreen: React.FC = () => {
           </View>
         )}
 
-        <View style={[styles.bottomPadding, { height: 80 + insets.bottom }]} />
+        {showInlineSmartGuide && (
+          <View style={styles.smartGuideInlineRow} testID="detail-smart-guide-inline">
+            <SmartGuideFloatingButton onPress={openSmartGuide} />
+          </View>
+        )}
+
+        </View>
+        <View style={[styles.bottomPadding, { height: showInlineSmartGuide ? 24 : 20 }]} />
+      </View>
       </ScrollView>
 
-      <View style={[styles.bottomActions, { paddingBottom: Math.max(insets.bottom, 12) + 16 }]}>
-        <TouchableOpacity style={styles.contactQuick} onPress={handleContactAgent}>
-          <Ionicons name="call" size={17} color={themeColors.primary} />
-          <Text style={styles.contactQuickText}>{t('call')}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.whatsappQuick} onPress={handleWhatsApp}>
-          <Ionicons name="logo-whatsapp" size={17} color={themeColors.white} />
-          <Text style={styles.whatsappQuickText}>WhatsApp</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.shareQuick} onPress={handleShare}>
-          <Ionicons name="share-social" size={17} color={themeColors.primary} />
-          <Text style={styles.shareText}>{t('share')}</Text>
-        </TouchableOpacity>
+      <View
+        style={[
+          styles.bottomActions,
+          { paddingBottom: Math.max(insets.bottom, 12) + 8 },
+        ]}
+      >
+        <View style={[styles.bottomActionsInner, isCompactMobile && styles.bottomActionsInnerCompact]}>
+          <TouchableOpacity
+            style={[styles.contactQuick, isCompactMobile && styles.quickButtonCompact]}
+            accessibilityRole="button"
+            onPress={handleContactAgent}
+          >
+            <Ionicons name="call" size={17} color={themeColors.primary} />
+            <Text style={styles.contactQuickText} numberOfLines={1}>{t('call')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.whatsappQuick, isCompactMobile && styles.quickButtonCompact]}
+            accessibilityRole="button"
+            onPress={handleWhatsApp}
+          >
+            <Ionicons name="logo-whatsapp" size={17} color={themeColors.white} />
+            <Text style={styles.whatsappQuickText} numberOfLines={1}>WhatsApp</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.shareQuick, isCompactMobile && styles.quickButtonCompact]}
+            accessibilityRole="button"
+            onPress={handleShare}
+          >
+            <Ionicons name="share-social" size={17} color={themeColors.primary} />
+            <Text style={styles.shareText} numberOfLines={1}>{t('share')}</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
-      {viewerOpen && (
-        <View style={styles.viewerBackdrop}>
-          <TouchableOpacity style={styles.viewerClose} onPress={() => setViewerOpen(false)}>
-            <Ionicons name="close" size={22} color={themeColors.white} />
-          </TouchableOpacity>
-          <FlatList
-            ref={viewerScrollRef}
-            data={displayImages}
-            keyExtractor={(uri, index) => `viewer-${uri}-${index}`}
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            initialNumToRender={1}
-            getItemLayout={(_, index) => ({
-              length: width,
-              offset: width * index,
-              index,
-            })}
-            onMomentumScrollEnd={event => {
-              const index = Math.round(event.nativeEvent.contentOffset.x / width);
-              setViewerIndex(index);
-            }}
-            renderItem={({ item: uri }) => (
-              <View style={styles.viewerImageWrap}>
-                <PropertyImage
-                  uri={uri}
-                  style={styles.viewerImage}
-                />
-              </View>
-            )}
-          />
-        </View>
-      )}
+      <FullscreenImageViewer
+        visible={viewerOpen}
+        images={displayImages}
+        initialIndex={viewerIndex}
+        onIndexChange={handleViewerIndexChange}
+        onClose={closeViewer}
+        closeLabel={t('close')}
+        prevLabel={t('a11y_prev_photo')}
+        nextLabel={t('a11y_next_photo')}
+        modalTestID="detail-viewer-modal"
+        closeTestID="detail-viewer-close"
+        counterTestID="detail-viewer-counter"
+        prevTestID="detail-viewer-prev"
+        nextTestID="detail-viewer-next"
+      />
 
     </View>
   );
@@ -644,7 +828,15 @@ const PropertyDetailScreen: React.FC = () => {
 const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
+    minHeight: 0,
     backgroundColor: COLORS.background,
+  },
+  mainScroll: {
+    flex: 1,
+    minHeight: 0,
+  },
+  mainScrollContent: {
+    flexGrow: 1,
   },
   errorContainer: {
     flex: 1,
@@ -661,34 +853,55 @@ const baseStyles = StyleSheet.create({
     marginTop: 12,
   },
   imageContainer: {
-    height: 310,
+    height: 300,
+    alignSelf: 'center',
+    overflow: 'hidden',
     position: 'relative',
     backgroundColor: COLORS.onSurface,
   },
+  imageContainerDesktop: {
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+  },
+  galleryScroll: {
+    width: '100%',
+    height: '100%',
+  },
+  galleryScrollContent: {
+    height: '100%',
+  },
   image: {
     width,
-    height: 310,
-    resizeMode: 'cover',
+    height: 300,
   },
   imageDots: {
     position: 'absolute',
-    bottom: 14,
+    bottom: 38,
     left: 0,
     right: 0,
+    paddingHorizontal: 64,
     flexDirection: 'row',
     justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
     gap: 6,
+  },
+  imageDotsDesktop: {
+    bottom: 18,
   },
   imageCounter: {
     position: 'absolute',
     right: 14,
-    bottom: 14,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+    bottom: 34,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 12,
     backgroundColor: COLORS.overlayNavy72,
   },
-  imageCounterText: { color: COLORS.white, fontSize: 12, fontWeight: '700' },
+  imageCounterDesktop: {
+    bottom: 14,
+  },
+  imageCounterText: { color: COLORS.white, fontSize: 13, fontWeight: '700' },
   imageDot: {
     width: 8,
     height: 8,
@@ -721,56 +934,29 @@ const baseStyles = StyleSheet.create({
     height: '100%',
     resizeMode: 'cover',
   },
-  viewerBackdrop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: COLORS.onSurface,
-    zIndex: 20,
-  },
-  viewerClose: {
-    position: 'absolute',
-    top: 48,
-    right: 20,
-    zIndex: 30,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: COLORS.scrim45,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  viewerImageWrap: {
-    width,
-    height: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  viewerImage: {
-    width,
-    height: '80%',
-    resizeMode: 'contain',
-  },
   imageOverlay: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
+    zIndex: 5,
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
+    gap: 8,
     padding: 16,
-    paddingTop: 50,
+  },
+  overlayRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    flexShrink: 1,
+    gap: 8,
   },
   favoriteButton: {
-    position: 'absolute',
-    top: 52,
-    right: 16,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: COLORS.overlayWhite95,
     alignItems: 'center',
     justifyContent: 'center',
@@ -781,9 +967,9 @@ const baseStyles = StyleSheet.create({
     backgroundColor: COLORS.surface,
   },
   backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: COLORS.overlayWhite95,
     alignItems: 'center',
     justifyContent: 'center',
@@ -794,6 +980,7 @@ const baseStyles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 20,
+    flexShrink: 1,
   },
   typeText: {
     color: COLORS.white,
@@ -801,12 +988,27 @@ const baseStyles = StyleSheet.create({
     fontWeight: '600',
   },
   content: {
-    flex: 1,
     backgroundColor: COLORS.background,
     marginTop: -22,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     paddingTop: 12,
+  },
+  contentDesktop: {
+    marginTop: 0,
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+    paddingTop: 16,
+  },
+  contentInner: {
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
+  },
+  smartGuideInlineRow: {
+    marginHorizontal: 16,
+    marginTop: 16,
+    alignItems: 'flex-end',
   },
   detailCard: {
     marginHorizontal: 16,
@@ -825,10 +1027,16 @@ const baseStyles = StyleSheet.create({
   detailHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    flexWrap: 'wrap',
     gap: 12,
   },
   detailInfo: {
     flex: 1,
+    minWidth: 160,
+  },
+  detailPrice: {
+    flexShrink: 0,
   },
   detailTitle: {
     ...typography.title,
@@ -853,11 +1061,6 @@ const baseStyles = StyleSheet.create({
     color: COLORS.onSurfaceMuted,
     marginTop: -8,
     marginBottom: 8,
-  },
-  detailPrice: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: COLORS.primary,
   },
   badgeRow: {
     flexDirection: 'row',
@@ -1055,12 +1258,6 @@ const baseStyles = StyleSheet.create({
     fontWeight: '600',
     color: COLORS.onSurface,
   },
-  similarPrice: {
-    fontSize: 12,
-    color: COLORS.primary,
-    marginTop: 2,
-    fontWeight: '700',
-  },
   saleBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1087,19 +1284,34 @@ const baseStyles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 10,
   },
+  contactButtonsCompact: {
+    flexWrap: 'nowrap',
+    gap: 6,
+  },
   contactButton: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 44,
     gap: 8,
     backgroundColor: COLORS.infoContainer,
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 12,
   },
+  contactButtonCompact: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+    gap: 4,
+  },
   contactButtonText: {
     fontSize: 13,
     fontWeight: '600',
     color: COLORS.primary,
+  },
+  contactButtonTextCompact: {
+    fontSize: 12,
   },
   contactButtonPrimary: {
     backgroundColor: COLORS.primaryDark,
@@ -1147,27 +1359,37 @@ const baseStyles = StyleSheet.create({
     marginTop: 4,
   },
   bottomPadding: {
-    height: 80,
+    height: 20,
   },
   bottomActions: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 16,
+    paddingTop: 10,
+    paddingBottom: 12,
     backgroundColor: COLORS.surface,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
-    gap: 10,
     shadowColor: COLORS.shadow,
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.08,
     shadowRadius: 12,
     elevation: 8,
+  },
+  bottomActionsInner: {
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    flexWrap: 'nowrap',
+    paddingHorizontal: 16,
+    gap: 10,
+  },
+  bottomActionsInnerCompact: {
+    paddingHorizontal: 12,
+    gap: 6,
+  },
+  quickButtonCompact: {
+    paddingHorizontal: 8,
+    paddingVertical: 12,
+    gap: 4,
   },
   shareButton: {
     flex: 1,
@@ -1181,8 +1403,8 @@ const baseStyles = StyleSheet.create({
     gap: 8,
   },
   shareText: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 13,
+    fontWeight: '700',
     color: COLORS.primary,
   },
   reportButton: {
@@ -1203,12 +1425,13 @@ const baseStyles = StyleSheet.create({
   },
   contactQuick: {
     flex: 1,
-    minWidth: 120,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: COLORS.infoContainer,
-    paddingVertical: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 13,
     borderRadius: 12,
     gap: 6,
   },
@@ -1219,24 +1442,26 @@ const baseStyles = StyleSheet.create({
   },
   whatsappQuick: {
     flex: 1,
-    minWidth: 100,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: COLORS.accent,
-    paddingVertical: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 13,
     borderRadius: 12,
     gap: 6,
   },
   whatsappQuickText: { fontSize: 13, fontWeight: '700', color: COLORS.white },
   shareQuick: {
     flex: 1,
-    minWidth: 90,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: COLORS.infoContainer,
-    paddingVertical: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 13,
     borderRadius: 12,
     gap: 6,
   },

@@ -8,6 +8,7 @@ import {
   Pressable,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -27,6 +28,7 @@ import { Provider as PaperProvider, useTheme } from 'react-native-paper';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppProvider, useApp } from './src/context/AppContext';
+import { SmartGuideTriggerProvider } from './src/context/SmartGuideContext';
 import HomeScreen from './src/screens/HomeScreen';
 import ListingsScreen from './src/screens/ListingsScreen';
 import PropertyDetailScreen from './src/screens/PropertyDetailScreen';
@@ -230,6 +232,7 @@ const AppContent = () => {
   const paperTheme = createPaperTheme(theme);
   const navigationTheme = theme === 'light' ? NavigationLightTheme : NavigationDarkTheme;
   const insets = useSafeAreaInsets();
+  const { width: viewportWidth } = useWindowDimensions();
   const canPublishNow = canAgentPublishFromApk(currentUser ?? null, false);
   const [navReady, setNavReady] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -364,11 +367,7 @@ const AppContent = () => {
       const isAuthCallback = matchesAuthCallbackUrl(url, getAuthCallbackUrl());
       if (!isResetPassword && !isAuthCallback) return;
       const getCallbackErrorMessage = (error: unknown) =>
-        t(
-          Platform.OS === 'web'
-            ? getAuthFailureMessageKey(error)
-            : 'auth_callback_failed_message'
-        );
+        t(getAuthFailureMessageKey(error));
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         try {
           const callbackUrl = new URL(url);
@@ -485,8 +484,16 @@ const AppContent = () => {
     );
   }
 
+  const showFloatingSmartGuide = Boolean(
+    activeRouteName &&
+      activeRouteName !== 'Onboarding' &&
+      activeRouteName !== 'Publish' &&
+      (activeRouteName !== 'PropertyDetail' || viewportWidth >= 1360)
+  );
+
   return (
     <PaperProvider theme={paperTheme}>
+      <SmartGuideTriggerProvider onOpen={() => setSmartGuideVisible(true)}>
       <NavigationContainer
         ref={navigationRef}
         linking={{
@@ -571,7 +578,8 @@ const AppContent = () => {
           <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} options={{ presentation: 'card' }} />
         </Stack.Navigator>
       </NavigationContainer>
-      {activeRouteName && activeRouteName !== 'Onboarding' && activeRouteName !== 'Publish' ? (
+      </SmartGuideTriggerProvider>
+      {showFloatingSmartGuide ? (
         <View
           pointerEvents="box-none"
           style={{

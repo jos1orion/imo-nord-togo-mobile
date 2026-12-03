@@ -19,6 +19,7 @@ import COLORS from '../theme/colors';
 import { typography } from '../theme/typography';
 import { RADIUS, SPACING } from '../theme/spacing';
 import { isPublicProperty } from '../utils/propertyVisibility';
+import { formatPriceTagValue } from '../components/ui/PriceTag';
 
 type AgentProfileScreenRouteProp = RouteProp<RootStackParamList, 'AgentProfile'>;
 type AgentProfileScreenNavigationProp = StackNavigationProp<RootStackParamList, 'AgentProfile'>;
@@ -176,11 +177,7 @@ const AgentProfileScreen = () => {
                 {property.title}
               </Text>
               <Text style={styles.propertyPrice}>
-                {new Intl.NumberFormat('fr-FR', {
-                  style: 'currency',
-                  currency: 'XOF',
-                  minimumFractionDigits: 0,
-                }).format(property.price)}
+                {formatPriceTagValue(property.price, property.currency)}
               </Text>
             </TouchableOpacity>
           ))}

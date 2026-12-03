@@ -16,9 +16,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import PropertyCard from '../components/PropertyCard';
 import Skeleton from '../components/ui/Skeleton';
+import EmptyState from '../components/ui/EmptyState';
 import { useApp } from '../context/AppContext';
 import { useThemeColors, useThemedStyles } from '../theme/useThemedStyles';
 import COLORS from '../theme/colors';
+import { useWindowDimensions } from 'react-native';
+import { getGridCardWidth, getNumColumns } from '../utils/responsiveColumns';
 import { isPublicProperty } from '../utils/propertyVisibility';
 import { RADIUS, SPACING } from '../theme/spacing';
 import { typography } from '../theme/typography';
@@ -29,6 +32,10 @@ import { RootStackParamList } from '../../App';
 type NavigationProp = StackNavigationProp<RootStackParamList, 'Publish'>;
 
 const ListingsScreen: React.FC = () => {
+  const { width } = useWindowDimensions();
+  const numColumns = getNumColumns(width);
+  const sectionCardWidth = getGridCardWidth(width, numColumns, SPACING.lg * 2, SPACING.md);
+
   const styles = useThemedStyles(baseStyles);
   const themeColors = useThemeColors();
   const navigation = useNavigation<NavigationProp>();
@@ -43,12 +50,17 @@ const ListingsScreen: React.FC = () => {
     completeProperty,
     currentUser,
     hydrated,
+    syncLoading,
+    syncError,
+    retrySync,
     requestAgentAccess,
     t,
   } = useApp();
   const [busyListings, setBusyListings] = useState<Record<string, boolean>>({});
   const [requestingAgentAccess, setRequestingAgentAccess] = useState(false);
   const myProperties = getMyProperties();
+  const isInitialLoading = !hydrated || (syncLoading && properties.length === 0);
+  const catalogUnavailable = Boolean(syncError && properties.length === 0);
   const favoriteCount = properties.filter(
     property => favorites.includes(property.id) && isPublicProperty(property)
   ).length;
@@ -191,6 +203,21 @@ const ListingsScreen: React.FC = () => {
     ]);
   };
 
+  const renderListingSkeleton = (testID: string) => (
+    <View style={styles.listingSkeletonGrid} testID={testID}>
+      {Array.from({ length: Math.max(2, numColumns * 2) }, (_, index) => (
+        <View
+          key={`listing-skeleton-${testID}-${index}`}
+          style={[styles.listingSkeletonCard, { width: sectionCardWidth }]}
+        >
+          <Skeleton style={styles.listingSkeletonImage} borderRadius={RADIUS.md} />
+          <Skeleton style={styles.listingSkeletonLine} borderRadius={RADIUS.sm} />
+          <Skeleton style={styles.listingSkeletonShortLine} borderRadius={RADIUS.sm} />
+        </View>
+      ))}
+    </View>
+  );
+
   return (
     <View style={styles.container}>
       <View
@@ -248,6 +275,10 @@ const ListingsScreen: React.FC = () => {
         showsVerticalScrollIndicator={true}
         data={hydrated ? neighborhoods : []}
         keyExtractor={name => name}
+        // Force re-mount when columns change to avoid invariant error
+        key={numColumns}
+        numColumns={numColumns}
+        columnWrapperStyle={numColumns > 1 ? { gap: SPACING.md } : undefined}
         renderItem={({ item: name }) => {
           const enabled = neighborhoodAlerts.some(
             neighborhood => neighborhood.toLowerCase() === name.toLowerCase()
@@ -279,21 +310,39 @@ const ListingsScreen: React.FC = () => {
             </TouchableOpacity>
           );
         }}
-        ListEmptyComponent={(
-          <View style={styles.section}>
-            {hydrated ? (
-              <Text style={styles.emptyText}>{t('profile_no_recent')}</Text>
-            ) : (
-              <View style={styles.alertSkeletonGrid}>
-                <Skeleton style={styles.alertSkeleton} />
-                <Skeleton style={styles.alertSkeleton} />
-                <Skeleton style={styles.alertSkeleton} />
-              </View>
-            )}
+        ListEmptyComponent={isInitialLoading ? (
+          <View style={styles.section} testID="neighborhood-alerts-skeleton">
+            <View style={styles.alertSkeletonGrid}>
+              <Skeleton style={styles.alertSkeleton} />
+              <Skeleton style={styles.alertSkeleton} />
+              <Skeleton style={styles.alertSkeleton} />
+            </View>
           </View>
-        )}
+        ) : null}
         ListHeaderComponent={(
           <>
+        {syncError ? (
+          <View style={styles.catalogErrorSection} testID="listings-sync-error">
+            <EmptyState
+              icon="cloud-offline-outline"
+              title={t(syncError === 'configuration' ? 'sync_configuration_missing' : 'home_catalogue_error')}
+              description={syncError === 'request' ? t('sync_error') : undefined}
+              actionLabel={t('sync_retry')}
+              onAction={retrySync}
+              style={styles.catalogErrorState}
+            />
+          </View>
+        ) : null}
+        {hydrated && syncLoading && properties.length > 0 ? (
+          <View
+            style={styles.syncRefreshStatus}
+            testID="listings-refresh-indicator"
+            accessibilityLiveRegion="polite"
+          >
+            <ActivityIndicator size="small" color={themeColors.primary} />
+            <Text style={styles.syncRefreshText}>{t('sync_loading')}</Text>
+          </View>
+        ) : null}
         <View style={styles.section}>
           <View style={styles.agentStatusHeader}>
             <Ionicons
@@ -386,26 +435,39 @@ const ListingsScreen: React.FC = () => {
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>{t('my_listings')}</Text>
-          {myProperties.length === 0 ? (
-            <Text style={styles.emptyText}>{t('no_listing')}</Text>
+          {isInitialLoading ? (
+            renderListingSkeleton('my-listings-skeleton')
+          ) : catalogUnavailable ? null : myProperties.length === 0 ? (
+            <View testID="my-listings-empty">
+              <EmptyState
+                icon="home-outline"
+                title={t('no_listing')}
+                style={styles.sectionEmptyState}
+              />
+            </View>
           ) : (
             <FlatList
-              horizontal
+              key={`my-listings-${numColumns}`}
+              horizontal={numColumns === 1}
+              numColumns={numColumns > 1 ? numColumns : undefined}
+              scrollEnabled={numColumns === 1}
+              columnWrapperStyle={numColumns > 1 ? { gap: SPACING.md } : undefined}
               data={myProperties}
               keyExtractor={property => property.id}
               nestedScrollEnabled
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.cardRow}
+              contentContainerStyle={numColumns === 1 ? styles.cardRow : styles.cardGrid}
               renderItem={({ item: property }) => {
                 const isBusy = busyListings[property.id] ?? false;
                 const isOccupied = property.status === 'occupied';
 
                 return (
-                  <View style={styles.myListingCard}>
+                  <View style={[styles.myListingCard, numColumns > 1 && { width: sectionCardWidth }]}>
                     <PropertyCard
                       property={property}
                       onPress={() => openProperty(property.id)}
                       compact
+                      cardWidth={numColumns > 1 ? sectionCardWidth : undefined}
                     />
                     <View style={styles.myListingActions}>
                       {isOccupied ? (
@@ -477,21 +539,35 @@ const ListingsScreen: React.FC = () => {
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>{t('favorites')}</Text>
-          {favoriteProperties.length === 0 ? (
-            <Text style={styles.emptyText}>{t('no_favorite')}</Text>
+          {isInitialLoading ? (
+            renderListingSkeleton('favorites-skeleton')
+          ) : catalogUnavailable ? null : favoriteProperties.length === 0 ? (
+            <View testID="favorites-empty">
+              <EmptyState
+                icon="heart-outline"
+                title={t('profile_favorites_empty_title')}
+                description={t('profile_favorites_empty_description')}
+                style={styles.sectionEmptyState}
+              />
+            </View>
           ) : (
             <FlatList
-              horizontal
+              key={`favorite-listings-${numColumns}`}
+              horizontal={numColumns === 1}
+              numColumns={numColumns > 1 ? numColumns : undefined}
+              scrollEnabled={numColumns === 1}
+              columnWrapperStyle={numColumns > 1 ? { gap: SPACING.md } : undefined}
               data={favoriteProperties}
               keyExtractor={property => property.id}
               nestedScrollEnabled
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.cardRow}
+              contentContainerStyle={numColumns === 1 ? styles.cardRow : styles.cardGrid}
               renderItem={({ item: property }) => (
                 <PropertyCard
                   property={property}
                   onPress={() => openProperty(property.id)}
                   compact
+                  cardWidth={numColumns > 1 ? sectionCardWidth : undefined}
                 />
               )}
             />
@@ -700,9 +776,64 @@ const baseStyles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.onSurfaceMuted,
   },
+  sectionEmptyState: {
+    paddingVertical: SPACING.md,
+  },
+  catalogErrorSection: {
+    marginHorizontal: 16,
+    marginTop: 12,
+    backgroundColor: COLORS.dangerContainer,
+    borderWidth: 1,
+    borderColor: COLORS.danger,
+    borderRadius: RADIUS.lg,
+  },
+  catalogErrorState: {
+    paddingVertical: SPACING.md,
+  },
+  syncRefreshStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.sm,
+  },
+  syncRefreshText: {
+    ...typography.caption,
+    color: COLORS.onSurfaceMuted,
+  },
+  listingSkeletonGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  listingSkeletonCard: {
+    padding: SPACING.sm,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.lg,
+  },
+  listingSkeletonImage: {
+    width: '100%',
+    height: 96,
+  },
+  listingSkeletonLine: {
+    width: '76%',
+    height: 14,
+    marginTop: SPACING.sm,
+  },
+  listingSkeletonShortLine: {
+    width: '52%',
+    height: 12,
+    marginTop: SPACING.xs,
+  },
   cardRow: {
     paddingRight: 16,
     gap: 12,
+  },
+  cardGrid: {
+    gap: SPACING.md,
   },
   myListingCard: {
     alignSelf: 'flex-start',

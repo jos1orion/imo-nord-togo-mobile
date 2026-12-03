@@ -26,8 +26,9 @@ import SearchBar from '../components/SearchBar';
 import Skeleton from '../components/ui/Skeleton';
 import { useApp } from '../context/AppContext';
 import { RootStackParamList } from '../../App';
-import { Property, PropertyType, SavedSearch, PROPERTY_TYPE_COLORS } from '../types';
+import { Property, PropertyType, SavedSearch, SearchFilters, PROPERTY_TYPE_COLORS } from '../types';
 import { getRecentProperties } from '../utils/recentProperties';
+import { getGridCardWidth, getNumColumns } from '../utils/responsiveColumns';
 import { isFeaturedProperty, isPublicProperty } from '../utils/propertyVisibility';
 import { COLORS, type ThemePalette } from '../theme/colors';
 import { useThemeColors, useThemedStyles } from '../theme/useThemedStyles';
@@ -35,6 +36,15 @@ import { RADIUS, SPACING } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import heroImage from '../../assets/branding/maison-ocre.jpg';
 import { canAgentPublishFromApk } from '../lib/publishing';
+import { generateRecommendations, type RecommendationContext } from '../lib/recommendationEngine';
+import {
+  applyIntentToFilters,
+  getContextualSuggestions,
+  getVoiceSearchHelpText,
+  parseMultilingualQuery,
+  type QueryIntent,
+  type SearchSuggestion,
+} from '../lib/analysis/smartSearchAssistant';
 
 type NavigationProp = StackNavigationProp<RootStackParamList>;
 type PlacePicker = 'city' | 'neighborhood' | null;
@@ -77,7 +87,10 @@ const matchesSavedSearch = (property: Property, search: SavedSearch) => {
   if (search.filters.minBedrooms !== null && (property.bedrooms ?? 0) < search.filters.minBedrooms) return false;
   if (search.filters.minBathrooms !== null && (property.bathrooms ?? 0) < search.filters.minBathrooms) return false;
   if (search.filters.minArea !== null && (property.area ?? 0) < search.filters.minArea) return false;
-  const query = search.query.trim().toLocaleLowerCase();
+  if (typeof search.filters.maxArea === 'number' && (property.area ?? 0) > search.filters.maxArea) return false;
+  if (search.criteria?.city && (property.city || property.location).toLocaleLowerCase() !== search.criteria.city.toLocaleLowerCase()) return false;
+  if (search.criteria?.neighborhood && (property.neighborhood ?? '').toLocaleLowerCase() !== search.criteria.neighborhood.toLocaleLowerCase()) return false;
+  const query = (search.criteria?.residualQuery ?? search.query).trim().toLocaleLowerCase();
   if (!query) return true;
   return [
     property.title,
@@ -94,6 +107,9 @@ const HomeScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const contentWidth = Math.min(width, 1040);
+  const numColumns = getNumColumns(contentWidth);
+  const gridCardWidth = getGridCardWidth(contentWidth, numColumns, SPACING.md, SPACING.md);
   const listRef = useRef<FlatList<Property>>(null);
   const searchSectionOffset = useRef(0);
   const {
@@ -103,6 +119,8 @@ const HomeScreen: React.FC = () => {
     setFilterType,
     searchQuery,
     setSearchQuery,
+    activeSearchCriteria,
+    setActiveSearchCriteria,
     filters,
     setFilters,
     resetFilters,
@@ -120,12 +138,13 @@ const HomeScreen: React.FC = () => {
     syncLoading,
     syncError,
     retrySync,
+    language,
     t,
     tType,
   } = useApp();
 
-  const [selectedCity, setSelectedCity] = useState<string | null>(null);
-  const [selectedNeighborhood, setSelectedNeighborhood] = useState<string | null>(null);
+  const selectedCity = activeSearchCriteria?.city ?? null;
+  const selectedNeighborhood = activeSearchCriteria?.neighborhood ?? null;
   const [placePicker, setPlacePicker] = useState<PlacePicker>(null);
   const [placeQuery, setPlaceQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('recent');
@@ -146,10 +165,6 @@ const HomeScreen: React.FC = () => {
   }, [neighborhoods, publicProperties, selectedCity]);
 
   const filteredProperties = getFilteredProperties()
-    .filter(property => !selectedCity
-      || (property.city || property.location).toLowerCase() === selectedCity.toLowerCase())
-    .filter(property => !selectedNeighborhood
-      || (property.neighborhood ?? '').toLowerCase() === selectedNeighborhood.toLowerCase())
     .sort((a, b) => {
       if (sortMode === 'priceAsc') return a.price - b.price;
       if (sortMode === 'priceDesc') return b.price - a.price;
@@ -169,6 +184,30 @@ const HomeScreen: React.FC = () => {
     .map(id => publicProperties.find(property => property.id === id))
     .filter((property): property is Property => Boolean(property))
     .slice(0, 8), [publicProperties, recentViewedIds]);
+  const favoriteProperties = useMemo(() => publicProperties
+    .filter(property => favorites.includes(property.id))
+    .slice(0, 8), [favorites, publicProperties]);
+
+  // ── Recommendation Engine Integration ──
+  const recommendationContext: RecommendationContext = useMemo(() => ({
+    userId: currentUser?.id ?? null,
+    favorites,
+    recentViewedIds,
+    searchHistory,
+    properties: publicProperties,
+    filters,
+    currentCity: selectedCity,
+    preferredType: recentViewedProperties[0]?.type ?? favoriteProperties[0]?.type,
+  }), [currentUser?.id, favorites, recentViewedIds, searchHistory, publicProperties, filters, selectedCity, recentViewedProperties, favoriteProperties]);
+
+  const recommendedProperties = useMemo(() => {
+    const result = generateRecommendations(recommendationContext, {
+      limit: 8,
+      strategy: 'mixed',
+    });
+    return result.recommendedProperties;
+  }, [recommendationContext]);
+
   const newMatches = useMemo(() => {
     const matchedIds = new Set(
       savedSearches.flatMap(search => publicProperties
@@ -181,24 +220,6 @@ const HomeScreen: React.FC = () => {
         - new Date(a.publishedAt ?? a.createdAt).getTime())
       .slice(0, 8);
   }, [publicProperties, savedSearches]);
-  const favoriteProperties = useMemo(() => publicProperties
-    .filter(property => favorites.includes(property.id))
-    .slice(0, 8), [favorites, publicProperties]);
-  const preferredTypes = useMemo(() => {
-    const preferenceSource = recentViewedProperties[0] ?? favoriteProperties[0];
-    return preferenceSource ? [preferenceSource.type] : [];
-  }, [favoriteProperties, recentViewedProperties]);
-  const recommendedProperties = useMemo(() => {
-    const excludedIds = new Set([
-      ...recentViewedProperties.map(property => property.id),
-      ...favoriteProperties.map(property => property.id),
-    ]);
-    const matching = publicProperties.filter(property =>
-      !excludedIds.has(property.id) && preferredTypes.includes(property.type)
-    );
-    const fallback = publicProperties.filter(property => !excludedIds.has(property.id));
-    return (matching.length ? matching : fallback).slice(0, 8);
-  }, [favoriteProperties, preferredTypes, publicProperties, recentViewedProperties]);
 
   const categoryCounts = useMemo(() => CATEGORY_OPTIONS.map(option => ({
     ...option,
@@ -224,19 +245,110 @@ const HomeScreen: React.FC = () => {
     navigation.getParent<StackNavigationProp<RootStackParamList>>()?.navigate('Publish');
   };
 
-  const handleSearch = () => {
-    const query = searchQuery.trim();
-    if (query) addSearchHistory(query);
+  const scrollToSearchResults = () => {
     Keyboard.dismiss();
     requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: searchSectionOffset.current, animated: true }));
+  };
+
+  const applyInterpretedSearch = (intent: QueryIntent) => {
+    resetFilters();
+    setFilterType('ALL');
+
+    const parsedFilters = applyIntentToFilters(intent);
+    const filterUpdates: Partial<SearchFilters> = {};
+    (Object.keys(parsedFilters) as (keyof SearchFilters)[]).forEach(key => {
+      const value = parsedFilters[key];
+      if (typeof value === 'number') filterUpdates[key] = value;
+    });
+    if (Object.keys(filterUpdates).length) setFilters(filterUpdates);
+    if (intent.type !== 'ALL') setFilterType(intent.type);
+
+    const city = intent.locationKind === 'city' ? intent.location : null;
+    const neighborhood = intent.locationKind === 'neighborhood' ? intent.location : null;
+    setActiveSearchCriteria({
+      residualQuery: intent.residualQuery,
+      city,
+      neighborhood,
+      isInterpreted: true,
+      transactionIntent: intent.transactionIntent,
+    });
+  };
+
+  const runSearch = (query: string) => {
+    const cleanedQuery = query.trim();
+    if (cleanedQuery) addSearchHistory(cleanedQuery);
+
+    const intent = parseMultilingualQuery(cleanedQuery, {
+      cities: [...new Set(publicProperties.map(property => property.city).filter(Boolean))],
+      neighborhoods: [...new Set(publicProperties.map(property => property.neighborhood?.trim()).filter((value): value is string => Boolean(value)))],
+    });
+
+    if (intent.hasStructuredCriteria) {
+      if (intent.requiresConfirmation) {
+        Alert.alert(t('smart_search_confirm_title'), t('smart_search_confirm_message'), [
+          { text: t('cancel'), style: 'cancel', onPress: () => {
+            if (activeSearchCriteria?.isInterpreted) {
+              resetFilters();
+              setFilterType('ALL');
+            }
+            setActiveSearchCriteria({
+              residualQuery: cleanedQuery,
+              city: activeSearchCriteria?.isInterpreted ? null : selectedCity,
+              neighborhood: activeSearchCriteria?.isInterpreted ? null : selectedNeighborhood,
+              isInterpreted: false,
+              transactionIntent: null,
+            });
+            scrollToSearchResults();
+          } },
+          { text: t('confirm'), onPress: () => {
+            applyInterpretedSearch(intent);
+            scrollToSearchResults();
+          } },
+        ]);
+      } else {
+        applyInterpretedSearch(intent);
+      }
+    } else if (activeSearchCriteria?.isInterpreted) {
+      resetFilters();
+      setFilterType('ALL');
+      setActiveSearchCriteria(null);
+    } else if (activeSearchCriteria) {
+      setActiveSearchCriteria({ ...activeSearchCriteria, residualQuery: cleanedQuery });
+    }
+
+    setVisibleCount(8);
+    scrollToSearchResults();
+  };
+
+  const handleSearch = () => runSearch(searchQuery);
+
+  const applySearchSuggestion = (suggestion: SearchSuggestion) => {
+    if (suggestion.kind === 'history') {
+      setSearchQuery(suggestion.query);
+      runSearch(suggestion.query);
+      return;
+    }
+
+    if (suggestion.kind === 'type') setFilterType(suggestion.type);
+    if (suggestion.kind === 'budget') setFilters({ maxPrice: suggestion.maxPrice });
+
+    const city = suggestion.kind === 'city' ? suggestion.city : selectedCity;
+    setActiveSearchCriteria({
+      residualQuery: activeSearchCriteria?.residualQuery ?? '',
+      city,
+      neighborhood: selectedNeighborhood,
+      isInterpreted: true,
+      transactionIntent: activeSearchCriteria?.transactionIntent ?? null,
+    });
+    setVisibleCount(8);
+    scrollToSearchResults();
   };
 
   const resetAllFilters = () => {
     resetFilters();
     setFilterType('ALL');
     setSearchQuery('');
-    setSelectedCity(null);
-    setSelectedNeighborhood(null);
+    setActiveSearchCriteria(null);
     setSortMode('recent');
     setVisibleCount(8);
   };
@@ -254,7 +366,7 @@ const HomeScreen: React.FC = () => {
   };
 
   const updateMinimumFilter = (
-    key: 'minBedrooms' | 'minBathrooms' | 'minArea',
+    key: 'minBedrooms' | 'minBathrooms' | 'minArea' | 'maxArea',
     text: string
   ) => {
     if (!/^\d*$/.test(text)) return;
@@ -263,9 +375,8 @@ const HomeScreen: React.FC = () => {
   };
 
   const renderMinimumFilter = (
-    key: 'minBedrooms' | 'minBathrooms' | 'minArea',
-    label: string,
-    unit?: string
+    key: 'minBedrooms' | 'minBathrooms',
+    label: string
   ) => (
     <View key={key} style={styles.minimumInputWrap}>
       <Text style={styles.budgetHint}>{label}</Text>
@@ -279,7 +390,24 @@ const HomeScreen: React.FC = () => {
           style={styles.minimumInput}
           accessibilityLabel={label}
         />
-        {unit ? <Text style={styles.minimumUnit}>{unit}</Text> : null}
+      </View>
+    </View>
+  );
+
+  const renderAreaFilter = (key: 'minArea' | 'maxArea', label: string) => (
+    <View key={key} style={styles.minimumInputWrap}>
+      <Text style={styles.budgetHint}>{label}</Text>
+      <View style={styles.minimumInputRow}>
+        <TextInput
+          value={filters[key]?.toString() ?? ''}
+          onChangeText={text => updateMinimumFilter(key, text)}
+          placeholder="—"
+          placeholderTextColor={colors.onSurfaceSoft}
+          keyboardType="number-pad"
+          style={styles.minimumInput}
+          accessibilityLabel={label}
+        />
+        <Text style={styles.minimumUnit}>m²</Text>
       </View>
     </View>
   );
@@ -297,6 +425,13 @@ const HomeScreen: React.FC = () => {
       query,
       type: filterType,
       filters,
+      criteria: {
+        residualQuery: activeSearchCriteria?.residualQuery ?? query,
+        city: selectedCity,
+        neighborhood: selectedNeighborhood,
+        isInterpreted: activeSearchCriteria?.isInterpreted ?? false,
+        transactionIntent: activeSearchCriteria?.transactionIntent ?? null,
+      },
     });
     Alert.alert(t('save_search_done_title'), t('save_search_done_message'));
   };
@@ -305,8 +440,13 @@ const HomeScreen: React.FC = () => {
     setSearchQuery(saved.query);
     setFilterType(saved.type);
     setFilters(saved.filters);
-    setSelectedCity(null);
-    setSelectedNeighborhood(null);
+    setActiveSearchCriteria(saved.criteria ?? {
+      residualQuery: saved.query,
+      city: null,
+      neighborhood: null,
+      isInterpreted: false,
+      transactionIntent: null,
+    });
     setVisibleCount(8);
     Keyboard.dismiss();
   };
@@ -317,12 +457,21 @@ const HomeScreen: React.FC = () => {
   };
 
   const choosePlace = (place: string | null) => {
+    let city = selectedCity;
+    let neighborhood = selectedNeighborhood;
     if (placePicker === 'city') {
-      setSelectedCity(place);
-      setSelectedNeighborhood(null);
+      city = place;
+      neighborhood = null;
     } else {
-      setSelectedNeighborhood(place);
+      neighborhood = place;
     }
+    setActiveSearchCriteria({
+      residualQuery: activeSearchCriteria?.residualQuery ?? searchQuery,
+      city,
+      neighborhood,
+      isInterpreted: activeSearchCriteria?.isInterpreted ?? false,
+      transactionIntent: activeSearchCriteria?.transactionIntent ?? null,
+    });
     setVisibleCount(8);
     setPlacePicker(null);
   };
@@ -334,8 +483,65 @@ const HomeScreen: React.FC = () => {
   const hasActiveFilters = Boolean(
     searchQuery || selectedCity || selectedNeighborhood || filterType !== 'ALL'
     || filters.minPrice !== null || filters.maxPrice !== null
-    || filters.minBedrooms !== null || filters.minBathrooms !== null || filters.minArea !== null
+    || filters.minBedrooms !== null || filters.minBathrooms !== null
+    || filters.minArea !== null || typeof filters.maxArea === 'number'
   );
+  const searchSuggestions = activeSearchCriteria?.isInterpreted
+    ? getContextualSuggestions(searchQuery, {
+      recentViews: recentViewedIds,
+      favorites,
+      searchHistory,
+    }, publicProperties, {
+      type: filterType,
+      city: selectedCity,
+      maxPrice: filters.maxPrice,
+    })
+    : [];
+  const formatSearchNumber = (value: number) => new Intl.NumberFormat(
+    language === 'fr' ? 'fr-FR' : 'en-US'
+  ).format(value);
+  const interpretedChips: { key: string; label: string; onClear: () => void }[] = [];
+  if (activeSearchCriteria?.isInterpreted) {
+    if (filterType !== 'ALL') {
+      interpretedChips.push({
+        key: 'type',
+        label: `${t('type_label')}: ${tType(filterType)}`,
+        onClear: () => setFilterType('ALL'),
+      });
+    }
+    if (selectedCity) interpretedChips.push({
+      key: 'city',
+      label: `${t('filter_city')}: ${selectedCity}`,
+      onClear: () => {
+        if (activeSearchCriteria) setActiveSearchCriteria({ ...activeSearchCriteria, city: null });
+      },
+    });
+    if (selectedNeighborhood) interpretedChips.push({
+      key: 'neighborhood',
+      label: `${t('neighborhoods_title')}: ${selectedNeighborhood}`,
+      onClear: () => {
+        if (activeSearchCriteria) setActiveSearchCriteria({ ...activeSearchCriteria, neighborhood: null });
+      },
+    });
+    const numberCriteria: { key: keyof SearchFilters; label: string; value: number | null | undefined }[] = [
+      { key: 'minPrice', label: t('filter_price_min'), value: filters.minPrice },
+      { key: 'maxPrice', label: t('filter_price_max'), value: filters.maxPrice },
+      { key: 'minBedrooms', label: t('filter_bedrooms_min'), value: filters.minBedrooms },
+      { key: 'minBathrooms', label: t('filter_bathrooms_min'), value: filters.minBathrooms },
+      { key: 'minArea', label: t('filter_area_min'), value: filters.minArea },
+      { key: 'maxArea', label: t('filter_area_max'), value: filters.maxArea },
+    ];
+    numberCriteria.forEach(({ key, label, value }) => {
+      if (typeof value !== 'number') return;
+      const suffix = key === 'minPrice' || key === 'maxPrice' ? ' FCFA'
+        : key === 'minArea' || key === 'maxArea' ? ' m²' : '';
+      interpretedChips.push({
+        key,
+        label: `${label}: ${formatSearchNumber(value)}${suffix}`,
+        onClear: () => setFilters({ [key]: null }),
+      });
+    });
+  }
   const resultsHeading = filterType === 'ALL' ? t('all_properties') : tType(filterType);
   const sectionTitle = (title: string, action?: string, onAction?: () => void) => (
     <View style={styles.sectionHeading}>
@@ -431,11 +637,99 @@ const HomeScreen: React.FC = () => {
           value={searchQuery}
           onChangeText={value => {
             setSearchQuery(value);
+            if (activeSearchCriteria) {
+              setActiveSearchCriteria({
+                ...activeSearchCriteria,
+                residualQuery: value,
+                isInterpreted: false,
+                transactionIntent: null,
+              });
+            }
             setVisibleCount(8);
           }}
           placeholder={t('home_search_placeholder')}
           onSearch={handleSearch}
         />
+        <View style={styles.smartSearchVoiceHint}>
+          <Ionicons name="mic-outline" size={13} color={colors.onSurfaceMuted} />
+          <Text style={styles.smartSearchVoiceHintText}>{getVoiceSearchHelpText(language)}</Text>
+        </View>
+
+        {activeSearchCriteria?.isInterpreted ? (
+          <View style={styles.smartSearchPanel}>
+            <View style={styles.smartSearchPanelHeader}>
+              <View style={styles.smartSearchTitleRow}>
+                <Ionicons name="sparkles-outline" size={15} color={colors.primary} />
+                <Text style={styles.smartSearchPanelTitle}>{t('smart_search_interpreted_title')}</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  resetFilters();
+                  setFilterType('ALL');
+                  setActiveSearchCriteria({
+                    residualQuery: searchQuery,
+                    city: null,
+                    neighborhood: null,
+                    isInterpreted: false,
+                    transactionIntent: null,
+                  });
+                }}
+                accessibilityRole="button"
+              >
+                <Text style={styles.smartSearchClearText}>{t('smart_search_clear_criteria')}</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.smartSearchChipRow}>
+              {interpretedChips.map(chip => (
+                <TouchableOpacity
+                  key={chip.key}
+                  style={styles.smartSearchChip}
+                  onPress={chip.onClear}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${chip.label}, ${t('close')}`}
+                >
+                  <Text style={styles.smartSearchChipText} numberOfLines={1}>{chip.label}</Text>
+                  <Ionicons name="close-circle" size={15} color={colors.primary} />
+                </TouchableOpacity>
+              ))}
+            </View>
+            {activeSearchCriteria.transactionIntent ? (
+              <Text style={styles.smartSearchNotice}>
+                {t(activeSearchCriteria.transactionIntent === 'rent'
+                  ? 'smart_search_transaction_rent_unsupported'
+                  : 'smart_search_transaction_sale_unsupported')}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        {activeSearchCriteria?.isInterpreted && searchSuggestions.length ? (
+          <View style={styles.smartSearchSuggestions}>
+            <Text style={styles.smartSearchSuggestionTitle}>{t('smart_search_suggestion_title')}</Text>
+            <View style={styles.smartSearchChipRow}>
+              {searchSuggestions.map(suggestion => {
+                const label = suggestion.kind === 'type'
+                  ? `${t('smart_search_suggestion_type')} ${tType(suggestion.type)}`
+                  : suggestion.kind === 'city'
+                    ? `${t('smart_search_suggestion_city')} ${suggestion.city}`
+                    : suggestion.kind === 'budget'
+                      ? `${t('smart_search_suggestion_budget')} ${formatSearchNumber(suggestion.maxPrice)} FCFA`
+                      : `${t('smart_search_suggestion_history')} “${suggestion.query}”`;
+                return (
+                  <TouchableOpacity
+                    key={suggestion.id}
+                    style={[styles.smartSearchChip, styles.smartSearchSuggestionChip]}
+                    onPress={() => applySearchSuggestion(suggestion)}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.smartSearchChipText} numberOfLines={1}>{label}</Text>
+                    <Ionicons name="arrow-forward-circle-outline" size={15} color={colors.primary} />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
 
         <View style={styles.locationRow}>
           <TouchableOpacity
@@ -506,7 +800,10 @@ const HomeScreen: React.FC = () => {
         <View style={styles.minimumFiltersRow}>
           {renderMinimumFilter('minBedrooms', t('filter_bedrooms_min'))}
           {renderMinimumFilter('minBathrooms', t('filter_bathrooms_min'))}
-          {renderMinimumFilter('minArea', t('filter_area_min'), 'm²')}
+        </View>
+        <View style={styles.minimumFiltersRow}>
+          {renderAreaFilter('minArea', t('filter_area_min'))}
+          {renderAreaFilter('maxArea', t('filter_area_max'))}
         </View>
         <View style={styles.searchActions}>
           <TouchableOpacity style={styles.saveSearchButton} onPress={saveCurrentSearch}>
@@ -534,8 +831,8 @@ const HomeScreen: React.FC = () => {
                 style={styles.historyChip}
                 onPress={() => {
                   setSearchQuery(item);
+                  runSearch(item);
                   setVisibleCount(8);
-                  requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: searchSectionOffset.current, animated: true }));
                 }}
               >
                 <Ionicons name="time-outline" size={14} color={colors.onSurfaceMuted} />
@@ -617,7 +914,13 @@ const HomeScreen: React.FC = () => {
                 <TouchableOpacity
                   style={[styles.neighborhoodChip, active && styles.neighborhoodChipActive]}
                   onPress={() => {
-                    setSelectedNeighborhood(active ? null : item);
+                    setActiveSearchCriteria({
+                      residualQuery: activeSearchCriteria?.residualQuery ?? searchQuery,
+                      city: selectedCity,
+                      neighborhood: active ? null : item,
+                      isInterpreted: activeSearchCriteria?.isInterpreted ?? false,
+                      transactionIntent: activeSearchCriteria?.transactionIntent ?? null,
+                    });
                     setVisibleCount(8);
                   }}
                 >
@@ -775,12 +1078,16 @@ const HomeScreen: React.FC = () => {
       ) : null}
       <FlatList
         ref={listRef}
+        key={`home-listings-${numColumns}`}
+        numColumns={numColumns}
+        columnWrapperStyle={numColumns > 1 ? styles.listingsGridRow : undefined}
         accessibilityState={{ busy: syncLoading }}
         data={hydrated ? filteredProperties.slice(0, visibleCount) : []}
         keyExtractor={property => property.id}
         renderItem={({ item }) => (
           <PropertyCard
             property={item}
+            cardWidth={numColumns > 1 ? gridCardWidth : undefined}
             isFeatured={isFeaturedProperty(item)}
             onPress={() => openProperty(item)}
           />
@@ -796,7 +1103,10 @@ const HomeScreen: React.FC = () => {
             <Ionicons name="chevron-down" size={17} color={colors.primary} />
           </TouchableOpacity>
         ) : null}
-        contentContainerStyle={[styles.listContent, { paddingBottom: 20 + insets.bottom }]}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: 96 + insets.bottom, maxWidth: 1040, width: '100%', alignSelf: 'center' },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={Keyboard.dismiss}
@@ -901,6 +1211,7 @@ const baseStyles = StyleSheet.create({
   },
   loadErrorText: { color: COLORS.onSurfaceMuted, fontSize: 14, textAlign: 'center' },
   listContent: { paddingBottom: SPACING.xl },
+  listingsGridRow: { paddingHorizontal: SPACING.md, gap: SPACING.md },
   hero: {
     height: 360,
     marginHorizontal: SPACING.md,
@@ -997,6 +1308,37 @@ const baseStyles = StyleSheet.create({
   searchTitleCopy: { flex: 1 },
   searchTitle: { ...typography.subtitle, color: COLORS.onSurface },
   searchSubtitle: { ...typography.caption, color: COLORS.onSurfaceMuted, marginTop: 2 },
+  smartSearchVoiceHint: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, marginTop: SPACING.xs },
+  smartSearchVoiceHintText: { flex: 1, color: COLORS.onSurfaceMuted, fontSize: 10 },
+  smartSearchPanel: {
+    marginTop: SPACING.sm,
+    padding: SPACING.sm,
+    gap: SPACING.sm,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceMuted,
+  },
+  smartSearchPanelHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACING.sm },
+  smartSearchTitleRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
+  smartSearchPanelTitle: { color: COLORS.onSurface, fontSize: 12, fontWeight: '700' },
+  smartSearchClearText: { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
+  smartSearchChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.xs },
+  smartSearchChip: {
+    maxWidth: '100%',
+    minHeight: 30,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.primaryContainer,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+  },
+  smartSearchChipText: { flexShrink: 1, color: COLORS.onPrimaryContainer, fontSize: 10, fontWeight: '600' },
+  smartSearchNotice: { color: COLORS.warning, fontSize: 11, lineHeight: 16 },
+  smartSearchSuggestions: { marginTop: SPACING.sm, gap: SPACING.xs },
+  smartSearchSuggestionTitle: { color: COLORS.onSurfaceMuted, fontSize: 11, fontWeight: '700' },
+  smartSearchSuggestionChip: { backgroundColor: COLORS.surfaceAlt, borderWidth: 1, borderColor: COLORS.border },
   locationRow: { flexDirection: 'row', gap: SPACING.sm, marginTop: SPACING.md },
   locationButton: {
     flex: 1,

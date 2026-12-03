@@ -11,10 +11,12 @@ import { useApp } from '../context/AppContext';
 import { useThemeColors, useThemedStyles, type ThemePalette } from '../theme/useThemedStyles';
 import { COLORS } from '../theme/colors';
 import { RADIUS, SPACING } from '../theme/spacing';
-import { formatPrice } from '../utils/format';
+import { formatPriceTagValue } from '../components/ui/PriceTag';
 import type { PropertyType } from '../types';
 import { isLaunchPeriodActive, getLaunchCountdown, canAgentPublishFromApk } from '../lib/publishing';
 import { getOfficialWebsiteUrl, openSecureExternalUrl } from '../constants/appConfig';
+import { AgentSmartAnalyticsPanel } from '../components/SmartAnalyticsPanels';
+import { AgentSmartTrustPanel } from '../components/SmartTrustPanels';
 
 type AgentTabs = { Home: undefined; Publish: undefined; Messages: undefined; Agent: undefined; Profile: undefined };
 type Navigation = BottomTabNavigationProp<AgentTabs, 'Agent'>;
@@ -39,7 +41,7 @@ const AgentDashboardScreen = () => {
   const colors = useThemeColors() as ThemePalette;
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<Navigation>();
-  const { currentUser, properties, propertyStats, chats, getAgentProfile, createAgentProfile, updateAgentProfile, updateProfile, completeProperty, updateProperty, updatePropertyStatus, deleteProperty, t, tType } = useApp();
+  const { currentUser, properties, chats, getAgentProfile, createAgentProfile, updateAgentProfile, updateProfile, completeProperty, updateProperty, updatePropertyStatus, deleteProperty, t, tType } = useApp();
   const [listingFilter, setListingFilter] = useState<'published' | 'pending' | 'rejected' | 'completed' | 'archived'>('published');
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [contactNameDraft, setContactNameDraft] = useState('');
@@ -70,7 +72,7 @@ const AgentDashboardScreen = () => {
     (p.listingStatus === 'archived' || (p.listingStatus === 'approved' && isExpired(p.expiresAt)))
   );
   const expiring = listings.filter(p => p.listingStatus === 'approved' && p.status === 'available' && isExpiringSoon(p.expiresAt));
-  const views = listings.reduce((sum, property) => sum + (propertyStats[property.id]?.views ?? 0), 0);
+  const views = '—';
   const unread = currentUser
     ? chats.filter(chat => chat.participants.includes(currentUser.id)).reduce(
       (sum, chat) => sum + (chat.unreadCount[currentUser.id] ?? 0), 0
@@ -317,6 +319,9 @@ const AgentDashboardScreen = () => {
         ))}
       </View>
 
+      <AgentSmartAnalyticsPanel />
+      <AgentSmartTrustPanel />
+
       {/* ── Section : Période de lancement / Publications ── */}
       <View style={[
         styles.launchCard,
@@ -463,15 +468,15 @@ const AgentDashboardScreen = () => {
               )}
               <View style={styles.listingCopy}>
                 <Text style={styles.listingTitle}>{property.title}</Text>
-                <Text style={styles.listingPrice}>{formatPrice(property.price)}</Text>
+                <Text style={styles.listingPrice}>{formatPriceTagValue(property.price, property.currency)}</Text>
                 <View style={styles.listingStatus}>
                   <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
                   <Text style={[styles.listingStatusText, { color: statusColor }]}>{statusLabel}</Text>
                 </View>
                 <Text style={styles.listingMeta}>
-                  {propertyStats[property.id]?.views ?? 0} {t('profile_agent_listing_views')}
+                  — {t('profile_agent_listing_views')}
                   {' · '}
-                  {propertyStats[property.id]?.contacts ?? 0} {t('profile_agent_listing_contacts')}
+                  — {t('profile_agent_listing_contacts')}
                 </Text>
                 {property.listingStatus === 'rejected' && property.rejectionReason ? (
                   <Text style={styles.rejection} numberOfLines={2}>{property.rejectionReason}</Text>

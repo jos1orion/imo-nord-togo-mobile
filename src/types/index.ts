@@ -13,6 +13,7 @@ export interface Property {
   description: string;
   type: PropertyType;
   price: number;
+  currency?: string | null;
   location: string;
   neighborhood?: string | null;
   city: string;
@@ -28,6 +29,11 @@ export interface Property {
   featured: boolean;
   createdAt: string;
   updatedAt: string;
+  // PropertyStats for recommendation engine
+  views?: number;
+  contacts?: number;
+  likes?: number;
+  shares?: number;
   submittedAt?: string | null;
   approvedAt?: string | null;
   publishedAt?: string | null;
@@ -123,6 +129,7 @@ export interface User {
 
 export interface AppNotification {
   id: string;
+  userId?: string;
   title: string;
   body: string;
   createdAt: string;
@@ -135,15 +142,26 @@ export interface SearchFilters {
   minBedrooms: number | null;
   minBathrooms: number | null;
   minArea: number | null;
+  maxArea?: number | null;
+}
+
+export interface ActiveSearchCriteria {
+  residualQuery: string;
+  city: string | null;
+  neighborhood: string | null;
+  isInterpreted: boolean;
+  transactionIntent?: 'rent' | 'sale' | null;
 }
 
 export interface SavedSearch {
   id: string;
+  userId?: string;
   label: string;
   query: string;
   type: PropertyType | 'ALL';
   filters: SearchFilters;
   createdAt: string;
+  criteria?: ActiveSearchCriteria;
 }
 
 export type ReportReason = 'FRAUD' | 'DUPLICATE' | 'INAPPROPRIATE' | 'OTHER';
@@ -238,11 +256,21 @@ export interface SearchAlert {
   id: string;
   userId: string;
   label: string;
-  filters: SearchFilters;
+  filters: SearchAlertFilters;
   type: PropertyType | 'ALL';
   active: boolean;
   lastTriggered?: string;
   createdAt: string;
+}
+
+export interface SearchAlertFilters extends SearchFilters {
+  city?: string[];
+  neighborhood?: string[];
+  transactionIntent?: 'sale' | 'rent' | null;
+  frequency?: 'immediate' | 'daily' | 'off';
+  watchFavorites?: boolean;
+  savedSearchId?: string;
+  query?: string;
 }
 
 export interface PremiumListing {

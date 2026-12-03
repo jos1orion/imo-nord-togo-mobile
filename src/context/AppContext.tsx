@@ -27,6 +27,7 @@ import {
   PropertyStatus,
   ListingStatus,
   SearchFilters,
+  ActiveSearchCriteria,
   SavedSearch,
   Report,
   PropertyStats,
@@ -51,6 +52,7 @@ import type { ThemeMode } from '../theme/colors';
 import { isPublicProperty } from '../utils/propertyVisibility';
 import { getInitialListingStatus, isDirectPublishingEnabled } from '../lib/publishing';
 import { getAgentReviewUpdates } from '../lib/agentReview';
+import { canLoadAdminAnalytics, canLoadAgentAnalytics, loadAdminAnalyticsData as loadAdminAnalyticsRows, loadAgentAnalyticsData as loadAgentAnalyticsRows, type AdminAnalyticsRepository, type AgentAnalyticsRepository } from '../lib/analysis/smartAnalyticsData';
 import { buildChatsFromMessages, getChatKey } from '../lib/chatRouting';
 import {
   dedupeProperties,
@@ -77,8 +79,13 @@ import {
   TransactionRow,
 } from '../types/db';
 import { logger } from '../lib/logger';
-import type { AppContextType, SmartGuideMode, SyncError } from './AppContext.types';
+import type { AdminAnalyticsData, AgentAnalyticsData, AppContextType, SmartGuideMode, SyncError } from './AppContext.types';
 import { validateMessageContent } from '../lib/validation';
+import { filterPropertiesBySearch } from '../lib/analysis/smartSearchAssistant';
+import { parseSavedSearches, serializeSavedSearches } from '../lib/search/savedSearchStorage';
+import { canLoadAdminSmartTrust, canLoadAgentSmartTrust, loadAdminSmartTrustData as loadAdminSmartTrustRows, loadAgentSmartTrustData as loadAgentSmartTrustRows, type AdminSmartTrustRepository, type AgentSmartTrustRepository, type SmartTrustPropertyRow } from '../lib/analysis/smartTrustData';
+import { processSmartAlertsForAccount } from '../lib/analysis/smartAlertsData';
+import type { SmartAlertEvent, SmartAlertListing } from '../lib/analysis/smartAlerts';
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
@@ -119,6 +126,7 @@ const DEFAULT_FILTERS: SearchFilters = {
   minBedrooms: null,
   minBathrooms: null,
   minArea: null,
+  maxArea: null,
 };
 
 const storage = {
@@ -201,13 +209,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [filters, setFiltersState] = useState<SearchFilters>(DEFAULT_FILTERS);
   const [selectedProperty, setSelectedProperty] = useState<Property | null>(null);
   const [filterType, setFilterType] = useState<PropertyType | 'ALL'>('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [activeSearchCriteria, setActiveSearchCriteria] = useState<ActiveSearchCriteria | null>(null);
+  const [searchQuery, setSearchQueryState] = useState('');
+  const setSearchQuery = (query: string) => {
+    setSearchQueryState(query);
+    setActiveSearchCriteria(previous => previous ? {
+      ...previous,
+      residualQuery: query,
+      isInterpreted: false,
+      transactionIntent: null,
+    } : null);
+  };
   const [hydrated, setHydrated] = useState(false);
   const [syncLoading, setSyncLoading] = useState(true);
   const [syncError, setSyncError] = useState<SyncError | null>(null);
   const visitRecorded = useRef(false);
   const listingStatusRef = useRef<Record<string, ListingStatus | undefined>>({});
   const remoteNotificationIdsRef = useRef<Set<string>>(new Set());
+  const smartAlertNotificationIdsRef = useRef<Set<string>>(new Set());
   const suspendedAccountNotice = useRef<string | null>(null);
 
   useEffect(() => {
@@ -227,7 +246,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         };
 
         setFavorites(parse<string[]>(STORAGE_KEYS.favorites, []));
-        setSavedSearches(parse<SavedSearch[]>(STORAGE_KEYS.savedSearches, []));
+        setSavedSearches(parseSavedSearches(map.get(STORAGE_KEYS.savedSearches) ?? null, error => {
+          logger.warn('Unable to parse persisted saved searches.', error);
+        }));
         setSearchHistory(parse<string[]>(STORAGE_KEYS.searchHistory, []));
         setRecentViewedIds(parse<string[]>(STORAGE_KEYS.recentViewed, []));
         setNeighborhoodAlerts(parse<string[]>(STORAGE_KEYS.neighborhoodAlerts, []));
@@ -329,7 +350,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   useEffect(() => {
     if (!hydrated) return;
-    storage.setItem(STORAGE_KEYS.savedSearches, JSON.stringify(savedSearches));
+    storage.setItem(STORAGE_KEYS.savedSearches, serializeSavedSearches(savedSearches));
   }, [savedSearches, hydrated]);
 
   useEffect(() => {
@@ -515,6 +536,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const notifyLocal = useCallback(async (title: string, body: string) => {
     const notification: AppNotification = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      userId: currentUser?.id,
       title,
       body,
       createdAt: new Date().toISOString(),
@@ -522,7 +544,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
     setNotifications(prev => [notification, ...prev].slice(0, 50));
     await safeScheduleLocalNotification(title, body);
-  }, []);
+  }, [currentUser?.id]);
+
+  const notifySmartAlert = useCallback(async (event: SmartAlertEvent) => {
+    if (!currentUser || currentUser.id !== event.userId) return;
+    if (smartAlertNotificationIdsRef.current.has(event.id)) return;
+    smartAlertNotificationIdsRef.current.add(event.id);
+    const kindLabels = {
+      new_listing: 'Nouveau bien correspondant',
+      price_drop: 'Baisse de prix',
+      availability_change: 'Disponibilité modifiée',
+      important_change: 'Annonce suivie modifiée',
+    } as const;
+    const priceNote = event.kind === 'price_drop' && event.previousPrice != null && event.currentPrice != null
+      ? ` (${event.previousPrice.toLocaleString('fr-FR')} → ${event.currentPrice.toLocaleString('fr-FR')} FCFA)`
+      : '';
+    const notification: AppNotification = {
+      id: event.id,
+      userId: currentUser.id,
+      title: kindLabels[event.kind],
+      body: `${event.propertyTitle}${priceNote}`,
+      createdAt: event.createdAt,
+      read: false,
+    };
+    setNotifications(previous => [notification, ...previous.filter(item => item.id !== event.id)].slice(0, 50));
+    await safeScheduleLocalNotification(notification.title, notification.body);
+  }, [currentUser]);
 
   const loadNotificationsFromSupabase = useCallback(async (userId: string) => {
     const { data, error } = await supabase
@@ -540,6 +587,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const remoteNotifications: AppNotification[] = data.map(row => ({
       id: row.id,
+      userId,
       title: row.title,
       body: row.body,
       createdAt: row.created_at ?? new Date().toISOString(),
@@ -548,7 +596,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     remoteNotificationIdsRef.current = new Set(remoteNotifications.map(item => item.id));
     setNotifications(previous => [
       ...remoteNotifications,
-      ...previous.filter(item => !remoteNotificationIdsRef.current.has(item.id)),
+      ...previous.filter(item => item.userId === userId && !remoteNotificationIdsRef.current.has(item.id)),
     ].slice(0, 50));
   }, []);
 
@@ -583,6 +631,48 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (error) throw error;
     });
   }, [currentUser]);
+
+  useEffect(() => {
+    const userId = currentUser?.id;
+    if (!hydrated || syncLoading || !userId) return;
+    const monitoredProperties: SmartAlertListing[] = properties
+      .filter(property => isPublicProperty(property) || favorites.includes(property.id))
+      .map(property => ({
+        id: property.id,
+        ownerId: property.ownerId,
+        title: property.title,
+        description: property.description,
+        type: property.type,
+        price: Number.isFinite(property.price) ? property.price : null,
+        status: property.status,
+        listingStatus: property.listingStatus,
+        city: property.city || property.location,
+        neighborhood: property.neighborhood,
+        area: property.area,
+        bedrooms: property.bedrooms,
+        bathrooms: property.bathrooms,
+        updatedAt: property.updatedAt,
+      }));
+    const alerts = searchAlerts
+      .filter(alert => alert.userId === userId)
+      .map(alert => ({
+        id: alert.id,
+        userId: alert.userId,
+        label: alert.label,
+        type: alert.type,
+        active: alert.active,
+        frequency: alert.filters.frequency ?? 'immediate' as const,
+        filters: alert.filters,
+      }));
+    void processSmartAlertsForAccount({
+      storage: AsyncStorage,
+      userId,
+      alerts,
+      properties: monitoredProperties,
+      favoriteIds: favorites,
+      notify: notifySmartAlert,
+    }).catch(error => logger.warn('Unable to evaluate Smart Alerts.', error));
+  }, [hydrated, syncLoading, currentUser?.id, properties, favorites, searchAlerts, notifySmartAlert]);
 
     useEffect(() => {
       let mounted = true;
@@ -893,6 +983,135 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [currentUser]);
 
+  const loadAgentAnalyticsData = useCallback(async (): Promise<AgentAnalyticsData> => {
+    if (!currentUser || !canLoadAgentAnalytics(currentUser)) {
+      throw new Error('Agent access is required to load listing analytics.');
+    }
+    const repository: AgentAnalyticsRepository = {
+      listOwnedProperties: async (ownerId, from, to) => {
+        const { data, error } = await supabase.from('properties')
+          .select('id,owner_id,title,type,status,listing_status,created_at')
+          .eq('owner_id', ownerId).order('created_at', { ascending: false }).order('id', { ascending: true }).range(from, to);
+        if (error) throw error;
+        return data ?? [];
+      },
+      listReceivedMessagePropertyIds: async (userId, propertyIds, from, to) => {
+        const { data, error } = await supabase.from('messages').select('property_id')
+          .eq('receiver_id', userId).in('property_id', propertyIds).order('id', { ascending: true }).range(from, to);
+        if (error) throw error;
+        return (data ?? []).flatMap(row => row.property_id ? [row.property_id] : []);
+      },
+    };
+    return loadAgentAnalyticsRows(repository, currentUser.id);
+  }, [currentUser]);
+
+  const loadAdminAnalyticsData = useCallback(async (): Promise<AdminAnalyticsData> => {
+    if (!currentUser || !canLoadAdminAnalytics(currentUser)) {
+      throw new Error('Administrator access is required to load global analytics.');
+    }
+    const repository: AdminAnalyticsRepository = {
+      listAdminProperties: async (from, to) => {
+        const { data, error } = await supabase.from('properties').select('id,type,price,location,status,listing_status,created_at')
+          .order('created_at', { ascending: false }).order('id', { ascending: true }).range(from, to);
+        if (error) throw error;
+        return data ?? [];
+      },
+      listAdminProfileRoles: async (from, to) => {
+        const { data, error } = await supabase.from('profiles').select('role').order('role').order('id', { ascending: true }).range(from, to);
+        if (error) throw error;
+        return data ?? [];
+      },
+      listAdminReportSummaries: async (from, to) => {
+        const { data, error } = await supabase.from('property_reports').select('status,created_at')
+          .order('created_at', { ascending: false }).order('id', { ascending: true }).range(from, to);
+        if (error) throw error;
+        return data ?? [];
+      },
+    };
+    return loadAdminAnalyticsRows(repository);
+  }, [currentUser]);
+
+  const loadAgentSmartTrustData = useCallback(async () => {
+    if (!currentUser || !canLoadAgentSmartTrust(currentUser)) {
+      throw new Error('Agent access is required to load listing trust checks.');
+    }
+    const repository: AgentSmartTrustRepository = {
+      listOwnedProperties: async (ownerId, from, to) => {
+        const { data, error } = await supabase.from('properties')
+          .select('id,owner_id,title,description,type,price,location,neighborhood,area,bedrooms,bathrooms,amenities,status,listing_status,created_at,updated_at,property_images(url)')
+          .eq('owner_id', ownerId).order('updated_at', { ascending: false }).order('id', { ascending: true }).range(from, to);
+        if (error) throw error;
+        return (data ?? []) as SmartTrustPropertyRow[];
+      },
+    };
+    return loadAgentSmartTrustRows(repository, currentUser);
+  }, [currentUser]);
+
+  const loadAdminSmartTrustData = useCallback(async () => {
+    if (!currentUser || !canLoadAdminSmartTrust(currentUser)) {
+      throw new Error('Administrator access is required to load global trust checks.');
+    }
+    const repository: AdminSmartTrustRepository = {
+      listAdminProperties: async (from, to) => {
+        const { data, error } = await supabase.from('properties')
+          .select('id,title,description,type,price,location,neighborhood,area,bedrooms,bathrooms,amenities,status,listing_status,created_at,updated_at,property_images(url)')
+          .order('updated_at', { ascending: false }).order('id', { ascending: true }).range(from, to);
+        if (error) throw error;
+        return (data ?? []) as SmartTrustPropertyRow[];
+      },
+      listAdminReports: async (from, to) => {
+        const { data, error } = await supabase.from('property_reports')
+          .select('id,property_id,reason,message,status,created_at')
+          .order('created_at', { ascending: false }).order('id', { ascending: true }).range(from, to);
+        if (error) throw error;
+        return data ?? [];
+      },
+      listSmartTrustReviews: async (from, to) => {
+        const { data, error } = await supabase.from('activity_logs')
+          .select('id,action,entity,entity_id,actor_id,actor_name,created_at')
+          .like('action', 'smart_trust_%').in('entity', ['property', 'property_report'])
+          .order('created_at', { ascending: false }).order('id', { ascending: true }).range(from, to);
+        if (error) throw error;
+        return data ?? [];
+      },
+    };
+    return loadAdminSmartTrustRows(repository, currentUser);
+  }, [currentUser]);
+
+  const reviewSmartTrustProperty = useCallback(async (
+    propertyId: string,
+    decision: 'verified' | 'rejected' | 'review',
+  ) => {
+    if (!currentUser || !canLoadAdminSmartTrust(currentUser)) throw new Error('Administrator access is required.');
+    const { error } = await supabase.from('activity_logs').insert({
+      action: `smart_trust_${decision}`,
+      entity: 'property',
+      entity_id: propertyId,
+      actor_id: currentUser.id,
+      actor_name: [currentUser.name, currentUser.email].filter(Boolean).join(' — ') || null,
+    });
+    if (error) throw error;
+  }, [currentUser]);
+
+  const reviewSmartTrustReport = useCallback(async (
+    reportId: string,
+    decision: 'confirmed' | 'rejected',
+  ) => {
+    if (!currentUser || !canLoadAdminSmartTrust(currentUser)) throw new Error('Administrator access is required.');
+    const { error: reportError } = await supabase.from('property_reports')
+      .update({ status: 'RESOLVED' }).eq('id', reportId);
+    if (reportError) throw reportError;
+    setReports(previous => previous.map(report => report.id === reportId ? { ...report, status: 'RESOLVED' } : report));
+    const { error: logError } = await supabase.from('activity_logs').insert({
+      action: `smart_trust_report_${decision}`,
+      entity: 'property_report',
+      entity_id: reportId,
+      actor_id: currentUser.id,
+      actor_name: [currentUser.name, currentUser.email].filter(Boolean).join(' — ') || null,
+    });
+    if (logError) throw logError;
+  }, [currentUser]);
+
     const fetchData = useCallback(async () => {
       if (!hydrated) return;
       setSyncLoading(true);
@@ -1069,6 +1288,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             if (!row?.id || row.user_id !== currentUser.id || !row.title || !row.body) return;
             const notification: AppNotification = {
               id: row.id,
+              userId: currentUser.id,
               title: row.title,
               body: row.body,
               createdAt: row.created_at ?? new Date().toISOString(),
@@ -1995,9 +2215,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const isFavorite = (id: string) => favorites.includes(id);
 
-  const addSavedSearch = (data: Omit<SavedSearch, 'id' | 'createdAt'>) => {
+  const addSavedSearch = (data: Omit<SavedSearch, 'id' | 'createdAt' | 'userId'>) => {
     const saved: SavedSearch = {
       ...data,
+      ...(currentUser ? { userId: currentUser.id } : {}),
       id: Date.now().toString(),
       createdAt: new Date().toISOString(),
     };
@@ -2088,9 +2309,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [currentUser]);
 
   const logoutUser = useCallback(async () => {
+    const userId = currentUser?.id;
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
-  }, []);
+    if (userId) {
+      await Promise.all([
+        AsyncStorage.removeItem(`imo:agent-analytics:${userId}`),
+        AsyncStorage.removeItem(`imo:admin-analytics:${userId}`),
+      ]);
+    }
+  }, [currentUser?.id]);
 
   const verifyUser = async (id: string, value: boolean) => {
     setUsers(prev => prev.map(u => (u.id === id ? { ...u, verified: value } : u)));
@@ -2274,41 +2502,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const getFilteredProperties = (): Property[] => {
-      let filtered = properties.filter(isPublicProperty);
-
-    if (filterType !== 'ALL') {
-      filtered = filtered.filter(p => p.type === filterType);
-    }
-
-    if (filters.minPrice !== null) {
-      filtered = filtered.filter(p => p.price >= filters.minPrice!);
-    }
-    if (filters.maxPrice !== null) {
-      filtered = filtered.filter(p => p.price <= filters.maxPrice!);
-    }
-    if (filters.minBedrooms !== null) {
-      filtered = filtered.filter(p => (p.bedrooms ?? 0) >= filters.minBedrooms!);
-    }
-    if (filters.minBathrooms !== null) {
-      filtered = filtered.filter(p => (p.bathrooms ?? 0) >= filters.minBathrooms!);
-    }
-    if (filters.minArea !== null) {
-      filtered = filtered.filter(p => (p.area ?? 0) >= filters.minArea!);
-    }
-
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        p =>
-          p.title.toLowerCase().includes(query) ||
-          p.location.toLowerCase().includes(query) ||
-          (p.neighborhood ?? '').toLowerCase().includes(query) ||
-          (p.city ?? '').toLowerCase().includes(query) ||
-          (p.description ?? '').toLowerCase().includes(query)
-      );
-    }
-
-    return filtered;
+    return filterPropertiesBySearch(properties.filter(isPublicProperty), {
+      type: filterType,
+      filters,
+      active: activeSearchCriteria,
+      query: searchQuery,
+    });
   };
 
     const getMyProperties = (): Property[] => {
@@ -2819,6 +3018,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
   }, [documents]);
 
+  const visibleNotifications = notifications.filter(notification => currentUser
+    ? notification.userId === currentUser.id
+    : !notification.userId
+  );
+
   return (
     <AppContext.Provider
         value={{
@@ -2838,6 +3042,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         retrySync,
         reports,
         loadAdminOperationalData,
+        loadAgentAnalyticsData,
+        loadAdminAnalyticsData,
+        loadAgentSmartTrustData,
+        loadAdminSmartTrustData,
+        reviewSmartTrustProperty,
+        reviewSmartTrustReport,
         propertyStats,
         myPropertyIds,
         visitorCount,
@@ -2856,6 +3066,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setFilterType,
         searchQuery,
         setSearchQuery,
+        activeSearchCriteria,
+        setActiveSearchCriteria,
         setFilters,
         resetFilters,
         addProperty,
@@ -2908,7 +3120,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         contracts,
         payments,
         tenantDocuments,
-        notifications,
+        notifications: visibleNotifications,
+        notifySmartAlert,
         markNotificationRead,
         clearNotifications,
         addContract,

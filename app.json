@@ -17,7 +17,7 @@
       }
     },
     "updates": {
-      "url": "https://u.expo.dev/7faf2828-55ef-491d-be14-b568686f71fc",
+      "url": "https://u.expo.dev/55b90277-a082-4d54-b6ac-3f5649d12548",
       "checkAutomatically": "ON_LOAD",
       "fallbackToCacheTimeout": 0
     },
@@ -143,7 +143,7 @@
       "contactPhone": "22899210881",
       "contactEmail": "imonordtogo@gmail.com",
       "whatsappPhone": "22899210881",
-      "adminApiUrl": "https://imo-prestige.netlify.app",
+      "adminApiUrl": "https://imo-nord-togo-mobile.onrender.com",
       "officialWebsiteUrl": "https://imo-prestige.netlify.app",
       "netlifeUrl": null,
       "launchPeriodEndDate": "2027-11-12T23:59:59.999Z",

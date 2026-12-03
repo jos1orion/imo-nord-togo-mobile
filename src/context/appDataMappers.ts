@@ -62,6 +62,9 @@ export const mapPropertyRow = (row: PropertyRow): Property => {
     : [];
   const listingStatus = LISTING_STATUSES.find(status => status === row.listing_status) ?? 'pending';
   const createdAt = row.created_at ?? new Date().toISOString();
+  const currency = typeof row.currency === 'string' && row.currency.trim().length > 0
+    ? row.currency.trim()
+    : undefined;
 
   return {
     id: row.id,
@@ -70,6 +73,7 @@ export const mapPropertyRow = (row: PropertyRow): Property => {
     description: row.description ?? '',
     type: row.type,
     price: Number(row.price ?? 0),
+    currency,
     location: row.location ?? '',
     neighborhood: row.neighborhood ?? null,
     city: row.location ?? '',
@@ -173,6 +177,18 @@ export const mapSearchAlertRow = (row: SearchAlertRow): SearchAlert => ({
     minBedrooms: typeof row.filters.minBedrooms === 'number' ? row.filters.minBedrooms : null,
     minBathrooms: typeof row.filters.minBathrooms === 'number' ? row.filters.minBathrooms : null,
     minArea: typeof row.filters.minArea === 'number' ? row.filters.minArea : null,
+    maxArea: typeof row.filters.maxArea === 'number' ? row.filters.maxArea : null,
+    city: Array.isArray(row.filters.city) ? row.filters.city.filter((value): value is string => typeof value === 'string') : undefined,
+    neighborhood: Array.isArray(row.filters.neighborhood) ? row.filters.neighborhood.filter((value): value is string => typeof value === 'string') : undefined,
+    transactionIntent: row.filters.transactionIntent === 'sale' || row.filters.transactionIntent === 'rent'
+      ? row.filters.transactionIntent
+      : null,
+    frequency: row.filters.frequency === 'daily' || row.filters.frequency === 'off'
+      ? row.filters.frequency
+      : 'immediate',
+    watchFavorites: row.filters.watchFavorites === true,
+    savedSearchId: typeof row.filters.savedSearchId === 'string' ? row.filters.savedSearchId : undefined,
+    query: typeof row.filters.query === 'string' ? row.filters.query : undefined,
   },
   type: row.property_type,
   active: row.active,

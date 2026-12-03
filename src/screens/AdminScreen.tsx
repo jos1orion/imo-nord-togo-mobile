@@ -38,6 +38,7 @@ import {
   TenantDocument,
 } from '../types';
 import { formatPrice } from '../utils/format';
+import { formatPriceTagValue } from '../components/ui/PriceTag';
 import Skeleton from '../components/ui/Skeleton';
 import { logger } from '../lib/logger';
 import { shareContent } from '../lib/shareContent';
@@ -48,6 +49,8 @@ import AdminAccountsTab from './admin/tabs/AdminAccountsTab';
 import AdminSupportInbox from './admin/tabs/AdminSupportInbox';
 import AdminReviewsTab from './admin/tabs/AdminReviewsTab';
 import AdminGate from './admin/AdminGate';
+import { AdminSmartAnalyticsPanel } from '../components/SmartAnalyticsPanels';
+import { AdminSmartTrustPanel } from '../components/SmartTrustPanels';
 import * as SecureStore from 'expo-secure-store';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -1547,6 +1550,9 @@ const AdminScreen: React.FC = () => {
           </View>
         </View>
 
+      {hasAdminAccess ? <AdminSmartAnalyticsPanel /> : null}
+      {hasAdminAccess ? <AdminSmartTrustPanel /> : null}
+
       {/* Backup */}
       <View style={styles.backupCard}>
         <View style={styles.backupHeader}>
@@ -1693,7 +1699,7 @@ const AdminScreen: React.FC = () => {
           </View>
           <View style={styles.activityContent}>
             <Text style={styles.activityTitle}>{property.title}</Text>
-            <Text style={styles.activitySubtitle}>{formatPrice(property.price)}</Text>
+            <Text style={styles.activitySubtitle}>{formatPriceTagValue(property.price, property.currency)}</Text>
           </View>
           <Text style={styles.activityDate}>{formatAdminDate(property.createdAt)}</Text>
         </View>
@@ -1892,7 +1898,7 @@ const AdminScreen: React.FC = () => {
               <Text style={styles.propertyLocation}>
                 {[property.neighborhood, property.location].filter(Boolean).join(' | ')}
               </Text>
-              <Text style={styles.propertyPrice}>{formatPrice(property.price)}</Text>
+              <Text style={styles.propertyPrice}>{formatPriceTagValue(property.price, property.currency)}</Text>
 
               <View style={styles.actionGrid}>
                 <ActionButton

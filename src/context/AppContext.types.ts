@@ -1,14 +1,24 @@
 import type { Language, TranslationKey } from '../i18n';
 import type { ThemeMode } from '../theme/colors';
+import type { AdminSmartTrustData, AgentSmartTrustData } from '../lib/analysis/smartTrustData';
+import type { SmartAlertEvent } from '../lib/analysis/smartAlerts';
 import type {
   Property, PropertyCompletionType, Client, PropertyType, PropertyStatus,
-  SearchFilters, SavedSearch, Report, PropertyStats, ReportReason, User, Message, Chat,
+  SearchFilters, SavedSearch, ActiveSearchCriteria, Report, PropertyStats, ReportReason, User, Message, Chat,
   Review, AgentProfile, SearchAlert, PremiumListing, CommissionRule, Transaction, Document,
   Contract, Payment, TenantDocument, AppNotification,
 } from '../types';
 
 export type SmartGuideMode = 'discovery' | 'normal' | 'expert';
 export type SyncError = 'configuration' | 'request';
+export type AgentAnalyticsData = {
+  properties: import('../lib/analysis/smartAnalytics').PropertyMetricInput[];
+};
+export type AdminAnalyticsData = {
+  properties: import('../lib/analysis/smartAnalytics').PropertyMetricInput[];
+  users: { role: User['role'] }[];
+  reports: { status: string | null; createdAt: string | null }[];
+};
 
 export interface AppContextType {
   properties: Property[];
@@ -27,6 +37,8 @@ export interface AppContextType {
   retrySync: () => void;
   reports: Report[];
   loadAdminOperationalData: () => Promise<void>;
+  loadAgentAnalyticsData: () => Promise<AgentAnalyticsData>;
+  loadAdminAnalyticsData: () => Promise<AdminAnalyticsData>;
   propertyStats: Record<string, PropertyStats>;
   myPropertyIds: string[];
   visitorCount: number;
@@ -45,6 +57,8 @@ export interface AppContextType {
   setFilterType: (type: PropertyType | 'ALL') => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
+  activeSearchCriteria: ActiveSearchCriteria | null;
+  setActiveSearchCriteria: (criteria: ActiveSearchCriteria | null) => void;
   setFilters: (updates: Partial<SearchFilters>) => void;
   resetFilters: () => void;
   addProperty: (property: Omit<Property, 'id' | 'createdAt' | 'updatedAt'>) => Promise<Property>;
@@ -62,7 +76,7 @@ export interface AppContextType {
   addMyPropertyId: (id: string) => void;
   toggleFavorite: (id: string) => Promise<void>;
   isFavorite: (id: string) => boolean;
-  addSavedSearch: (data: Omit<SavedSearch, 'id' | 'createdAt'>) => void;
+  addSavedSearch: (data: Omit<SavedSearch, 'id' | 'createdAt' | 'userId'>) => void;
   removeSavedSearch: (id: string) => void;
   addSearchHistory: (query: string) => void;
   clearSearchHistory: () => void;
@@ -126,6 +140,11 @@ export interface AppContextType {
   updateSearchAlert: (id: string, updates: Partial<SearchAlert>) => Promise<void>;
   deleteSearchAlert: (id: string) => Promise<void>;
   checkSearchAlerts: (newProperty: Property) => Promise<void>;
+  notifySmartAlert: (event: SmartAlertEvent) => Promise<void>;
+  loadAgentSmartTrustData: () => Promise<AgentSmartTrustData>;
+  loadAdminSmartTrustData: () => Promise<AdminSmartTrustData>;
+  reviewSmartTrustProperty: (propertyId: string, decision: 'verified' | 'rejected' | 'review') => Promise<void>;
+  reviewSmartTrustReport: (reportId: string, decision: 'confirmed' | 'rejected') => Promise<void>;
   // Premium listings
   createPremiumListing: (propertyId: string, plan: 'BASIC' | 'FEATURED' | 'PREMIUM') => Promise<PremiumListing>;
   getPremiumFeatures: (propertyId: string) => string[];

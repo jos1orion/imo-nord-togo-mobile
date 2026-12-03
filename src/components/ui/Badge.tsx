@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { Text, View, ViewStyle, TextStyle } from 'react-native';
+import { Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { type ThemePalette } from '../../theme/colors';
 import { useThemeColors } from '../../theme/useThemedStyles';
 import { TYPOGRAPHY_TOKENS } from '../../theme/tokens/typography';
@@ -18,8 +18,8 @@ type BadgeProps = {
   variant?: BadgeVariant;
   size?: BadgeSize;
   icon?: React.ReactNode;
-  style?: ViewStyle;
-  textStyle?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
   testID?: string;
 };
 
@@ -47,6 +47,9 @@ const Badge: React.FC<BadgeProps> = ({
         sizeStyle,
         style,
       ]}
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={label}
       testID={testID}
     >
       {icon}
@@ -64,7 +67,7 @@ const Badge: React.FC<BadgeProps> = ({
 function getTextColor(variant: BadgeVariant, colors: ThemePalette): string {
   switch (variant) {
     case 'primary':
-      return colors.onPrimary;
+      return getContrastingTextColor(colors.primary, colors.black, colors.white);
     case 'secondary':
     case 'neutral':
       return colors.onSurface;
@@ -81,6 +84,18 @@ function getTextColor(variant: BadgeVariant, colors: ThemePalette): string {
     default:
       return colors.onSurface;
   }
+}
+
+function getContrastingTextColor(backgroundColor: string, darkText: string, lightText: string): string {
+  const color = backgroundColor.replace('#', '').slice(0, 6);
+  if (color.length !== 6) return lightText;
+
+  const channels = [0, 2, 4].map(offset => {
+    const channel = parseInt(color.slice(offset, offset + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  return luminance > 0.179 ? darkText : lightText;
 }
 
 type BadgeSizeStyles = {
@@ -106,19 +121,24 @@ function getBadgeStyles(themeColors: ThemePalette): BadgeStyles {
       justifyContent: 'center',
       gap: SPACING.xs,
       borderRadius: RADIUS.full,
+      alignSelf: 'flex-start',
+      maxWidth: '100%',
     },
     sizes: {
       sm: {
-        paddingHorizontal: SPACING.xs,
-        paddingVertical: 2,
+        minHeight: 26,
+        paddingHorizontal: SPACING.sm,
+        paddingVertical: SPACING.xs,
       },
       md: {
+        minHeight: 32,
         paddingHorizontal: SPACING.sm,
-        paddingVertical: 4,
+        paddingVertical: 6,
       },
       lg: {
+        minHeight: 40,
         paddingHorizontal: SPACING.md,
-        paddingVertical: 6,
+        paddingVertical: SPACING.sm,
       },
     },
     variants: {
@@ -151,6 +171,9 @@ function getBadgeStyles(themeColors: ThemePalette): BadgeStyles {
     },
     label: {
       ...TYPOGRAPHY_TOKENS.caption,
+      fontSize: 11,
+      lineHeight: 14,
+      fontWeight: '700',
     },
   };
 }

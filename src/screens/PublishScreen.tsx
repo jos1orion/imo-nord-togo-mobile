@@ -35,6 +35,8 @@ import {
   type PublishField,
 } from '../lib/smartPublishValidation';
 import { SmartPublishAssistant } from '../components/SmartPublishAssistant';
+import { SmartListingAssistantPanel } from '../components/SmartListingAssistantPanel';
+import type { ListingAssistantInput } from '../lib/analysis/smartListingAssistant';
 import { PROPERTY_TYPE_COLORS, Property, PropertyType } from '../types';
 import COLORS from '../theme/colors';
 import { safeImpactLight } from '../lib/expoHapticsSafe';
@@ -94,6 +96,7 @@ const PublishScreen: React.FC = () => {
   const MAX_IMAGES = 8;
   const [submitting, setSubmitting] = useState(false);
   const [smartPublishVisible, setSmartPublishVisible] = useState(false);
+  const [listingAssistantVisible, setListingAssistantVisible] = useState(false);
   const [smartPublishTechnicalError, setSmartPublishTechnicalError] = useState<string | null>(null);
   const [draftImages, setDraftImages] = useState<string[]>([]);
   const [step, setStep] = useState(0);
@@ -131,6 +134,22 @@ const PublishScreen: React.FC = () => {
     bathrooms: '',
     amenities: '',
   });
+  const listingAssistantInput = useMemo<ListingAssistantInput>(() => ({
+    title: formData.title,
+    description: formData.description,
+    type: formData.type,
+    price: Number(formData.price.replace(/\s/g, '')) || undefined,
+    city: formData.city,
+    neighborhood: formData.location,
+    area: Number(formData.area) || undefined,
+    bedrooms: formData.bedrooms === '' ? undefined : Number(formData.bedrooms),
+    bathrooms: formData.bathrooms === '' ? undefined : Number(formData.bathrooms),
+    amenities: formData.amenities.split(',').map(value => value.trim()).filter(Boolean),
+    images: draftImages,
+  }), [draftImages, formData]);
+  const applyListingAssistant = (updates: { title?: string; description?: string; amenities?: string }) => {
+    setFormData(previous => ({ ...previous, ...updates }));
+  };
   const verifiedAuthUserIdRef = useRef<string | null>(null);
   const currentUserIdRef = useRef<string | undefined>(currentUser?.id);
   const latestDraftRef = useRef({ formData, draftImages, step });
@@ -961,6 +980,16 @@ const PublishScreen: React.FC = () => {
               numberOfLines={4}
             />
 
+            <TouchableOpacity
+              style={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 8, marginBottom: 16, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, backgroundColor: themeColors.primaryContainer }}
+              onPress={() => setListingAssistantVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Ouvrir l’assistant de rédaction d’annonce"
+            >
+              <Ionicons name="sparkles-outline" size={17} color={themeColors.primary} />
+              <Text style={{ color: themeColors.onPrimaryContainer, fontWeight: '600' }}>Assistant de rédaction</Text>
+            </TouchableOpacity>
+
             <Text style={styles.inputLabel}>{t('publish_type_label')}</Text>
             <View style={styles.typeSelector}>
               {(['house', 'apartment', 'land', 'shop'] as PropertyType[]).map(type => (
@@ -1388,6 +1417,12 @@ const PublishScreen: React.FC = () => {
           </KeyboardAvoidingView>
         </Pressable>
       </Modal>
+      {listingAssistantVisible ? <SmartListingAssistantPanel
+        visible
+        input={listingAssistantInput}
+        onClose={() => setListingAssistantVisible(false)}
+        onApply={applyListingAssistant}
+      /> : null}
       <SmartPublishAssistant
         active={isSmartPublishActive}
         visible={smartPublishVisible}

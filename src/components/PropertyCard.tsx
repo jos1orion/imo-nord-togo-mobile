@@ -6,10 +6,7 @@ import {
   TouchableOpacity,
   useWindowDimensions,
   ScrollView,
-  Modal,
-  FlatList,
-  StatusBar,
-  Dimensions,
+  Platform,
 } from 'react-native';
 import { AppAlert as Alert } from './ui/appAlertService';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,13 +19,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import { safeImpactLight } from '../lib/expoHapticsSafe';
 import { Property, PROPERTY_TYPE_COLORS } from '../types';
-import { formatPrice } from '../utils/format';
 import { useApp } from '../context/AppContext';
 import { useThemeColors, useThemedStyles } from '../theme/useThemedStyles';
 import { COLORS, type ThemePalette } from '../theme/colors';
 import { RADIUS, SPACING } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import LazyImage from './LazyImage';
+import Badge from './ui/Badge';
+import { FullscreenImageViewer, PriceTag } from './ui';
 import PropertyImage from './ui/PropertyImage';
 import { isFeaturedProperty } from '../utils/propertyVisibility';
 
@@ -36,6 +34,7 @@ interface PropertyCardProps {
   property: Property;
   onPress: () => void;
   compact?: boolean;
+  cardWidth?: number;
   isFeatured?: boolean;
   isVerified?: boolean;
 }
@@ -44,6 +43,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
   property,
   onPress,
   compact = false,
+  cardWidth: cardWidthProp,
   isFeatured: isFeaturedProp,
   isVerified: isVerifiedProp,
 }) => {
@@ -53,15 +53,21 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
   const themeColors = useThemeColors() as ThemePalette;
   const { width } = useWindowDimensions();
 
-  const cardWidth = compact ? width * 0.8 : width - 32;
-  const carouselWidth = cardWidth - 2;
+  const cardWidth = cardWidthProp ?? (compact ? Math.min(width * 0.8, 340) : Math.min(width - 32, 480));
+  const carouselWidth = Math.max(1, cardWidth - 2);
+  const isNarrowCard = cardWidth < 220;
+  const isCompactFooter = cardWidth <= 250;
   const { toggleFavorite, isFavorite, propertyStats, tType, t, language } = useApp();
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const cardOpacity = useSharedValue(0);
   const favoriteScale = useSharedValue(1);
-  const viewerRef = useRef<FlatList<string>>(null);
+  const cardScrollRef = useRef<ScrollView>(null);
+  const programmaticScrollRef = useRef(false);
+  const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const webScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeImageIndexRef = useRef(0);
   const favorite = isFavorite(property.id);
   const likes = propertyStats[property.id]?.likes ?? 0;
   const statusLabel = property.status === 'occupied' ? t('status_occupied') : t('status_available');
@@ -84,13 +90,9 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
 
   const imageStatusLabel = property.status === 'occupied'
     ? t('status_occupied')
-    : isFeaturedProperty(property)
+    : isFeaturedProperty(property) && isVerified
       ? t('card_badge_top')
-      : isVerified
-        ? t('card_badge_verified')
-        : isNew
-          ? t('card_badge_new')
-          : null;
+      : null;
   const cardAnimatedStyle = useAnimatedStyle(() => ({ opacity: cardOpacity.value }));
   const favoriteAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: favoriteScale.value }],
@@ -98,22 +100,44 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
 
   // Méthode pour rendre le badge
   const renderBadge = () => {
-    if (isVerified) {
-      return (
-        <View style={styles.premiumBadgeContainer}>
-          <Text style={styles.premiumBadgeText}>{t('card_badge_verified')}</Text>
-        </View>
-      );
-    }
-    if (isFeatured) {
-      return (
-        <View style={[styles.premiumBadgeContainer, styles.premiumFeaturedBadge]}>
-          <Text style={styles.premiumBadgeText}>{t('featured_badge')}</Text>
-        </View>
-      );
-    }
-    return null;
-  };
+  // Utilise le composant Badge réutilisable
+  if (isVerified) {
+    return (
+      <Badge
+        label={t('card_badge_verified')}
+        variant="premium"
+        size="sm"
+        style={styles.cardBadge}
+        testID="badge-verified"
+      />
+    );
+  }
+  if (isFeatured) {
+    return (
+      <Badge
+        label={t('featured_badge')}
+        variant="featured"
+        size="sm"
+        style={styles.cardBadge}
+        testID="badge-featured"
+      />
+    );
+  }
+  if (isNew) {
+    return (
+      <Badge
+        label={t('card_badge_new')}
+        variant="secondary"
+        size="sm"
+        style={styles.cardBadge}
+        testID="badge-new"
+      />
+    );
+  }
+  return null;
+};
+
+
 
   const locationLabel = [property.neighborhood, property.location].filter(Boolean).join(', ');
   const neighborhoodLabel = property.neighborhood?.trim();
@@ -121,9 +145,46 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
     value => typeof value === 'string' && value.trim().length > 0 && value !== 'null'
   );
   const displayImages = images.length ? images : [''];
+  const scrollCardTo = (index: number) => {
+    programmaticScrollRef.current = true;
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+    cardScrollRef.current?.scrollTo({ x: index * carouselWidth, y: 0, animated: false });
+    programmaticTimerRef.current = setTimeout(() => {
+      programmaticScrollRef.current = false;
+    }, Platform.OS === 'web' ? 250 : 150);
+  };
+
   const openViewerAt = (index: number) => {
-    setViewerIndex(index);
+    if (Platform.OS === 'web' && typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    const safeIndex = Math.max(0, Math.min(displayImages.length - 1, index));
+    activeImageIndexRef.current = safeIndex;
+    setActiveImageIndex(safeIndex);
+    setViewerIndex(safeIndex);
+    scrollCardTo(safeIndex);
     setViewerOpen(true);
+  };
+
+  const closeViewer = () => {
+    const lockedIndex = activeImageIndexRef.current;
+    programmaticScrollRef.current = true;
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+    if (webScrollTimerRef.current) {
+      clearTimeout(webScrollTimerRef.current);
+      webScrollTimerRef.current = null;
+    }
+    setViewerOpen(false);
+    setActiveImageIndex(lockedIndex);
+    setViewerIndex(lockedIndex);
+    requestAnimationFrame(() => {
+      scrollCardTo(lockedIndex);
+    });
+  };
+
+  const resolveSwipeIndex = (offsetX: number, itemWidth: number) => {
+    if (itemWidth <= 0 || displayImages.length <= 1) return 0;
+    return Math.max(0, Math.min(displayImages.length - 1, Math.round(offsetX / itemWidth)));
   };
 
   useEffect(() => {
@@ -131,23 +192,74 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
     cardOpacity.value = withTiming(1, { duration: 260 });
   }, [cardOpacity]);
 
+  useEffect(() => () => {
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+    if (webScrollTimerRef.current) clearTimeout(webScrollTimerRef.current);
+  }, []);
+
   useEffect(() => {
-    if (!viewerOpen) return;
-    requestAnimationFrame(() => viewerRef.current?.scrollToIndex({ index: viewerIndex, animated: false }));
-  }, [viewerOpen, viewerIndex]);
+    if (displayImages.length <= 1) return;
+    programmaticScrollRef.current = true;
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+    cardScrollRef.current?.scrollTo({
+      x: activeImageIndexRef.current * carouselWidth,
+      y: 0,
+      animated: false,
+    });
+    programmaticTimerRef.current = setTimeout(() => {
+      programmaticScrollRef.current = false;
+    }, 150);
+  }, [carouselWidth, displayImages.length]);
+
+  const handleViewerIndexChange = (nextIndex: number) => {
+    const safeIndex = Math.max(0, Math.min(displayImages.length - 1, nextIndex));
+    activeImageIndexRef.current = safeIndex;
+    setViewerIndex(safeIndex);
+    setActiveImageIndex(safeIndex);
+    scrollCardTo(safeIndex);
+  };
 
   return (
-    <Animated.View style={[styles.card, { width: cardWidth }, compact && styles.compactCard, cardAnimatedStyle]}>
-      {renderBadge()}
+    <Animated.View
+      style={[
+        styles.card,
+        { width: cardWidth },
+        cardWidthProp !== undefined && styles.gridCard,
+        compact && styles.compactCard,
+        cardAnimatedStyle,
+      ]}
+    >
       <View style={[styles.imageContainer, compact && styles.imageContainerCompact]}>
         <ScrollView
+          ref={cardScrollRef}
           horizontal
           pagingEnabled
           nestedScrollEnabled
           showsHorizontalScrollIndicator={false}
           decelerationRate="fast"
+          scrollEventThrottle={16}
+          style={styles.carouselScroll}
+          contentContainerStyle={styles.carouselScrollContent}
+          onScroll={
+            Platform.OS === 'web'
+              ? event => {
+                  if (programmaticScrollRef.current || viewerOpen) return;
+                  const offsetX = event.nativeEvent.contentOffset.x;
+                  if (webScrollTimerRef.current) clearTimeout(webScrollTimerRef.current);
+                  webScrollTimerRef.current = setTimeout(() => {
+                    if (programmaticScrollRef.current || viewerOpen) return;
+                    const next = resolveSwipeIndex(offsetX, carouselWidth);
+                    activeImageIndexRef.current = next;
+                    setActiveImageIndex(next);
+                  }, 100);
+                }
+              : undefined
+          }
           onMomentumScrollEnd={event => {
-            setActiveImageIndex(Math.round(event.nativeEvent.contentOffset.x / carouselWidth));
+            if (programmaticScrollRef.current || viewerOpen) return;
+            const next = resolveSwipeIndex(event.nativeEvent.contentOffset.x, carouselWidth);
+            activeImageIndexRef.current = next;
+            setActiveImageIndex(next);
           }}
         >
           {displayImages.map((uri, index) => (
@@ -158,23 +270,53 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
               onPress={() => openViewerAt(index)}
               accessibilityRole="imagebutton"
               accessibilityLabel={`${property.title}, ${index + 1}/${displayImages.length}`}
+              testID={`property-card-image-slide-${index}`}
             >
               <LazyImage uri={uri} style={styles.image} resizeMode="cover" />
             </TouchableOpacity>
           ))}
         </ScrollView>
-        <View style={[styles.typeBadge, { backgroundColor: PROPERTY_TYPE_COLORS[property.type] }]}>
-          <Text style={styles.typeText}>{tType(property.type)}</Text>
+        <View style={[styles.topLeftBadges, isNarrowCard && styles.topLeftBadgesNarrow]} pointerEvents="none">
+          <View
+            style={[
+              styles.typeBadge,
+              isNarrowCard && styles.typeBadgeNarrow,
+              { backgroundColor: PROPERTY_TYPE_COLORS[property.type] },
+            ]}
+          >
+            <Text
+              style={[styles.typeText, isNarrowCard && styles.typeTextNarrow]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {tType(property.type)}
+            </Text>
+          </View>
+          {renderBadge()}
         </View>
-        <View style={styles.statusBadgeRow}>
-          {imageStatusLabel && (
-            <View style={[styles.statusBadge, styles.statusBadgeNew]}>
-              <Text style={styles.statusBadgeText} numberOfLines={1}>{imageStatusLabel}</Text>
+        {imageStatusLabel ? (
+          <View
+            style={[
+              styles.statusBadgeRow,
+              isNarrowCard && styles.statusBadgeRowNarrow,
+              displayImages.length > 1 && styles.statusBadgeRowWithDots,
+            ]}
+            pointerEvents="none"
+          >
+            <View style={[styles.statusBadge, styles.statusBadgeNew, isNarrowCard && styles.statusBadgeCompact]}>
+              <Text style={[styles.statusBadgeText, isNarrowCard && styles.statusBadgeTextCompact]} numberOfLines={1}>
+                {imageStatusLabel}
+              </Text>
             </View>
-          )}
-        </View>
+          </View>
+        ) : null}
         <TouchableOpacity
-          style={[styles.favoriteButton, favorite && styles.favoriteButtonActive]}
+          style={[
+            styles.favoriteButton,
+            isNarrowCard && styles.favoriteButtonNarrow,
+            favorite && styles.favoriteButtonActive,
+          ]}
+          activeOpacity={0.82}
           onPress={(event) => {
             event.stopPropagation?.();
             void safeImpactLight();
@@ -189,33 +331,87 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
           }}
           accessibilityRole="button"
           accessibilityLabel={favorite ? t('a11y_remove_favorite') : t('a11y_add_favorite')}
+          accessibilityState={{ selected: favorite }}
+          testID="favorite-button"
         >
           <Animated.View style={favoriteAnimatedStyle}>
-            <Ionicons name={favorite ? 'heart' : 'heart-outline'} size={16} color={favorite ? themeColors.danger : themeColors.onSurfaceMuted} />
+            <Ionicons name={favorite ? 'heart' : 'heart-outline'} size={20} color={favorite ? themeColors.danger : themeColors.onSurface} />
           </Animated.View>
         </TouchableOpacity>
-        <View style={[styles.likesBadge, likes === 0 && styles.likesBadgeEmpty]}>
+        <View style={[styles.likesBadge, isNarrowCard && styles.likesBadgeNarrow, likes === 0 && styles.likesBadgeEmpty]}>
           <Text style={[styles.likesText, likes === 0 && styles.likesTextEmpty]}>{likes}</Text>
         </View>
         {displayImages.length > 1 && (
           <>
-            <View style={styles.imageDots} pointerEvents="none">
+            <View
+              style={[
+                styles.imageDots,
+                isNarrowCard ? styles.imageDotsNarrow : styles.imageDotsWithCounter,
+                isNarrowCard && displayImages.length > 6 && styles.imageDotsDense,
+              ]}
+              pointerEvents="none"
+              testID="property-card-image-dots"
+            >
               {displayImages.map((_, index) => (
                 <View
                   key={`card-dot-${index}`}
-                  style={[styles.imageDot, index === activeImageIndex && styles.imageDotActive]}
+                  style={[
+                    styles.imageDot,
+                    isNarrowCard && displayImages.length > 6 && styles.imageDotDense,
+                    index === activeImageIndex && styles.imageDotActive,
+                    index === activeImageIndex && isNarrowCard && displayImages.length > 6 && styles.imageDotDenseActive,
+                  ]}
+                  testID={`property-card-image-dot-${index}`}
                 />
               ))}
             </View>
-            <View style={styles.imageCounter} pointerEvents="none">
+            <View
+              style={styles.imageCounter}
+              pointerEvents="none"
+              accessible
+              accessibilityRole="text"
+              testID="property-card-image-counter"
+              accessibilityLabel={`${activeImageIndex + 1}/${displayImages.length}`}
+            >
               <Text style={styles.imageCounterText}>{activeImageIndex + 1}/{displayImages.length}</Text>
             </View>
           </>
         )}
       </View>
+      {displayImages.length > 1 && width >= 360 && !compact && cardWidth >= 260 && (
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.cardThumbsRow}
+          testID="property-card-thumbs"
+        >
+          {displayImages.map((uri, index) => (
+            <TouchableOpacity
+              key={`card-thumb-${uri}-${index}`}
+              style={[
+                styles.cardThumbButton,
+                index === activeImageIndex && styles.cardThumbButtonActive,
+              ]}
+              onPress={() => openViewerAt(index)}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={`${property.title}, ${index + 1}/${displayImages.length}`}
+              accessibilityState={{ selected: index === activeImageIndex }}
+              testID={`property-card-thumb-${index}`}
+            >
+              <PropertyImage uri={uri} style={styles.cardThumbImage} resizeMode="cover" />
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      )}
 
       <TouchableOpacity
-        style={[styles.content, compact && styles.contentCompact]}
+        style={[
+          styles.content,
+          isNarrowCard && styles.contentNarrow,
+          compact && styles.contentCompact,
+        ]}
         onPress={onPress}
         activeOpacity={0.9}
         accessibilityRole="button"
@@ -232,13 +428,13 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
             <Text style={styles.neighborhoodBadgeText}>{neighborhoodLabel}</Text>
           </View>
         )}
-        <View style={styles.metaRow}>
+        <View style={[styles.metaRow, isNarrowCard && styles.metaRowNarrow]}>
           <View style={styles.metaTag}>
             <Ionicons name="pricetag" size={12} color={themeColors.primary} />
             <Text style={styles.metaTagText}>{statusLabel}</Text>
           </View>
           {!compact && publishedLabel.length > 0 && (
-            <Text style={styles.metaDate} numberOfLines={1}>
+            <Text style={[styles.metaDate, isNarrowCard && styles.metaDateNarrow]} numberOfLines={1}>
               {t('published_on')} {publishedLabel}
             </Text>
           )}
@@ -267,12 +463,16 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
           </View>
         )}
 
-        <View style={styles.priceRow}>
-          <Text style={styles.price}>{formatPrice(property.price)}</Text>
-          <View style={styles.priceActions}>
+        <View style={[styles.priceRow, isCompactFooter && styles.priceRowStacked]} testID="property-card-price-row">
+          <PriceTag
+            price={property.price}
+            currency={property.currency}
+            style={isNarrowCard ? styles.priceNarrow : undefined}
+          />
+          <View style={[styles.priceActions, isCompactFooter && styles.priceActionsFull]}>
             {!compact && (
               <TouchableOpacity
-                style={styles.detailsButton}
+                style={[styles.detailsButton, isCompactFooter && styles.detailsButtonFull]}
                 onPress={(event) => {
                   event.stopPropagation?.();
                   onPress();
@@ -284,55 +484,22 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
           </View>
         </View>
       </TouchableOpacity>
-      <Modal
+      <FullscreenImageViewer
         visible={viewerOpen}
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setViewerOpen(false)}
-      >
-        <View style={styles.viewerBackdrop}>
-          <StatusBar barStyle="light-content" />
-          <TouchableOpacity
-            style={styles.viewerClose}
-            onPress={() => setViewerOpen(false)}
-            accessibilityRole="button"
-            accessibilityLabel={t('close')}
-          >
-            <Ionicons name="close" size={24} color={themeColors.white} />
-          </TouchableOpacity>
-          <FlatList
-            ref={viewerRef}
-            data={displayImages}
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            keyExtractor={(uri, index) => `property-viewer-${property.id}-${index}-${uri}`}
-            getItemLayout={(_, index) => ({
-              length: width,
-              offset: width * index,
-              index,
-            })}
-            onMomentumScrollEnd={event => {
-              setViewerIndex(Math.round(event.nativeEvent.contentOffset.x / width));
-            }}
-            renderItem={({ item }) => (
-              <View style={styles.viewerImageWrap}>
-                <PropertyImage
-                  uri={item}
-                  style={styles.viewerImage}
-                  resizeMode="contain"
-                />
-              </View>
-            )}
-          />
-          <Text style={styles.viewerCounter}>{viewerIndex + 1}/{displayImages.length}</Text>
-        </View>
-      </Modal>
+        images={displayImages}
+        initialIndex={viewerIndex}
+        onIndexChange={handleViewerIndexChange}
+        onClose={closeViewer}
+        closeLabel={t('close')}
+        prevLabel={t('a11y_prev_photo')}
+        nextLabel={t('a11y_next_photo')}
+        counterTestID="property-card-viewer-counter"
+        prevTestID="property-card-viewer-prev"
+        nextTestID="property-card-viewer-next"
+      />
     </Animated.View>
   );
 };
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 const baseStyles = StyleSheet.create({
   premiumBadgeContainer: {
@@ -354,6 +521,26 @@ const baseStyles = StyleSheet.create({
   },
   premiumFeaturedBadge: {
     backgroundColor: COLORS.premiumGoldLight,
+  },
+  topLeftBadges: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 66,
+    zIndex: 10,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  topLeftBadgesNarrow: {
+    top: 8,
+    left: 8,
+    right: 62,
+    gap: 4,
+  },
+  cardBadge: {
+    maxWidth: '100%',
   },
   premiumBadgeText: {
     color: COLORS.premiumDarkBlue,
@@ -379,12 +566,22 @@ const baseStyles = StyleSheet.create({
   compactCard: {
     marginVertical: 6,
   },
+  gridCard: {
+    marginHorizontal: 0,
+  },
   imageContainer: {
     position: 'relative',
     height: 205,
   },
   imageContainerCompact: {
     height: 176,
+  },
+  carouselScroll: {
+    width: '100%',
+    height: '100%',
+  },
+  carouselScrollContent: {
+    height: '100%',
   },
   image: {
     width: '100%',
@@ -397,7 +594,21 @@ const baseStyles = StyleSheet.create({
     right: 0,
     flexDirection: 'row',
     justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
     gap: 5,
+  },
+  imageDotsWithCounter: {
+    paddingHorizontal: 56,
+  },
+  imageDotsNarrow: {
+    left: 8,
+    right: 54,
+    justifyContent: 'flex-start',
+    gap: 4,
+  },
+  imageDotsDense: {
+    gap: 3,
   },
   imageDot: {
     width: 6,
@@ -405,82 +616,85 @@ const baseStyles = StyleSheet.create({
     borderRadius: 3,
     backgroundColor: COLORS.overlayWhite55,
   },
+  imageDotDense: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
   imageDotActive: {
     width: 16,
     backgroundColor: COLORS.surfaceAlt,
+  },
+  imageDotDenseActive: {
+    width: 11,
   },
   imageCounter: {
     position: 'absolute',
     right: 10,
     bottom: 8,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 10,
-    backgroundColor: COLORS.overlayNavy70,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: COLORS.scrimStrong,
   },
   imageCounterText: {
     color: COLORS.white,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
-  viewerBackdrop: {
-    flex: 1,
-    backgroundColor: COLORS.onSurface,
-    justifyContent: 'center',
-  },
-  viewerClose: {
-    position: 'absolute',
-    top: 52,
-    right: 18,
-    zIndex: 2,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+  cardThumbsRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.scrim50,
+    gap: SPACING.xs,
+    paddingHorizontal: SPACING.sm,
+    paddingTop: SPACING.sm,
   },
-  viewerImageWrap: {
-    width: SCREEN_WIDTH,
+  cardThumbButton: {
+    width: 44,
+    height: 44,
+    borderRadius: RADIUS.sm,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    overflow: 'hidden',
+  },
+  cardThumbButtonActive: {
+    borderColor: COLORS.primary,
+  },
+  cardThumbImage: {
+    width: '100%',
     height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  viewerImage: {
-    width: SCREEN_WIDTH,
-    height: '80%',
-  },
-  viewerCounter: {
-    position: 'absolute',
-    alignSelf: 'center',
-    bottom: 36,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-    color: COLORS.white,
-    backgroundColor: COLORS.scrim50,
-    fontSize: 12,
-    fontWeight: '700',
   },
   typeBadge: {
-    position: 'absolute',
-    top: 12,
-    left: 12,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 20,
+    maxWidth: '100%',
+    flexShrink: 1,
+  },
+  typeBadgeNarrow: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   typeText: {
     color: COLORS.white,
     fontSize: 12,
     fontWeight: '600',
   },
+  typeTextNarrow: {
+    fontSize: 11,
+  },
   statusBadgeRow: {
     position: 'absolute',
-    left: 12,
-    bottom: 12,
+    left: 10,
+    bottom: 10,
     flexDirection: 'row',
     gap: 6,
+  },
+  statusBadgeRowNarrow: {
+    left: 8,
+  },
+  statusBadgeRowWithDots: {
+    bottom: 32,
   },
   statusBadge: {
     flexDirection: 'row',
@@ -492,6 +706,10 @@ const baseStyles = StyleSheet.create({
     backgroundColor: COLORS.overlayWhite90,
     borderWidth: 1,
     borderColor: COLORS.border,
+  },
+  statusBadgeCompact: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
   },
   statusBadgeNew: {
     backgroundColor: COLORS.overlayAmber20,
@@ -505,6 +723,9 @@ const baseStyles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: COLORS.onSurface,
+  },
+  statusBadgeTextCompact: {
+    fontSize: 11,
   },
   occupiedBadge: {
     position: 'absolute',
@@ -541,14 +762,23 @@ const baseStyles = StyleSheet.create({
     position: 'absolute',
     top: 12,
     right: 12,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.overlayWhite95,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.surface,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.borderStrong,
+    shadowColor: COLORS.shadow,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.18,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  favoriteButtonNarrow: {
+    top: 10,
+    right: 10,
   },
   favoriteButtonActive: {
     backgroundColor: COLORS.surfaceAlt,
@@ -561,6 +791,10 @@ const baseStyles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 10,
+  },
+  likesBadgeNarrow: {
+    top: 64,
+    right: 10,
   },
   likesBadgeEmpty: {
     backgroundColor: COLORS.scrimSoft,
@@ -576,6 +810,9 @@ const baseStyles = StyleSheet.create({
   content: {
     padding: SPACING.lg,
     minHeight: 156,
+  },
+  contentNarrow: {
+    padding: SPACING.md,
   },
   contentCompact: {
     paddingVertical: 10,
@@ -624,6 +861,10 @@ const baseStyles = StyleSheet.create({
     marginBottom: 8,
     gap: 8,
   },
+  metaRowNarrow: {
+    flexWrap: 'wrap',
+    gap: 6,
+  },
   metaTag: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -643,6 +884,10 @@ const baseStyles = StyleSheet.create({
     color: COLORS.onSurfaceSoft,
     maxWidth: 110,
     textAlign: 'right',
+  },
+  metaDateNarrow: {
+    maxWidth: '100%',
+    textAlign: 'left',
   },
   details: {
     flexDirection: 'row',
@@ -664,22 +909,32 @@ const baseStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: 'auto',
+    gap: SPACING.sm,
+  },
+  priceRowStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  priceNarrow: {
+    fontSize: 16,
   },
   priceActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  price: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.primary,
+  priceActionsFull: {
+    width: '100%',
   },
   detailsButton: {
     backgroundColor: COLORS.primary,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: RADIUS.full,
+    alignItems: 'center',
+  },
+  detailsButtonFull: {
+    width: '100%',
   },
   detailsButtonText: {
     fontSize: 12,

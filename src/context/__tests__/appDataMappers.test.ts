@@ -64,6 +64,15 @@ describe('app data mappers', () => {
       createdAt: '2026-10-01T12:00:00.000Z',
       updatedAt: '2026-10-01T12:00:00.000Z',
     });
+    expect(property.currency).toBeUndefined();
+  });
+
+  it('preserves explicit property currency without inventing one when missing', () => {
+    const withCurrency = mapPropertyRow({ ...propertyRow, currency: ' XOF ' });
+    const blankCurrency = mapPropertyRow({ ...propertyRow, currency: '   ' });
+
+    expect(withCurrency.currency).toBe('XOF');
+    expect(blankCurrency.currency).toBeUndefined();
   });
 
   it('extracts missing property columns from Supabase compatibility errors', () => {
