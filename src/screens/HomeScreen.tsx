@@ -25,6 +25,8 @@ import PropertyCard from '../components/PropertyCard';
 import SearchBar from '../components/SearchBar';
 import Skeleton from '../components/ui/Skeleton';
 import { useApp } from '../context/AppContext';
+import { useSmartGuideTrigger } from '../context/SmartGuideContext';
+import { SmartGuideFloatingButton } from '../components/SmartGuideFloatingButton';
 import { RootStackParamList } from '../../App';
 import { Property, PropertyType, SavedSearch, SearchFilters, PROPERTY_TYPE_COLORS } from '../types';
 import { getRecentProperties } from '../utils/recentProperties';
@@ -141,7 +143,9 @@ const HomeScreen: React.FC = () => {
     language,
     t,
     tType,
+    smartGuideEnabled,
   } = useApp();
+  const openSmartGuide = useSmartGuideTrigger();
 
   const selectedCity = activeSearchCriteria?.city ?? null;
   const selectedNeighborhood = activeSearchCriteria?.neighborhood ?? null;
@@ -1094,15 +1098,24 @@ const HomeScreen: React.FC = () => {
         )}
         ListHeaderComponent={renderHeader}
         ListEmptyComponent={renderEmpty}
-        ListFooterComponent={hydrated && filteredProperties.length > visibleCount ? (
-          <TouchableOpacity
-            style={styles.loadMoreButton}
-            onPress={() => setVisibleCount(current => current + 8)}
-          >
-            <Text style={styles.loadMoreText}>{t('home_load_more')}</Text>
-            <Ionicons name="chevron-down" size={17} color={colors.primary} />
-          </TouchableOpacity>
-        ) : null}
+        ListFooterComponent={(
+          <View>
+            {hydrated && filteredProperties.length > visibleCount ? (
+              <TouchableOpacity
+                style={styles.loadMoreButton}
+                onPress={() => setVisibleCount(current => current + 8)}
+              >
+                <Text style={styles.loadMoreText}>{t('home_load_more')}</Text>
+                <Ionicons name="chevron-down" size={17} color={colors.primary} />
+              </TouchableOpacity>
+            ) : null}
+            {width < 1360 && smartGuideEnabled ? (
+              <View style={styles.smartGuideFooterRow} testID="home-smart-guide-inline">
+                <SmartGuideFloatingButton onPress={openSmartGuide} />
+              </View>
+            ) : null}
+          </View>
+        )}
         contentContainerStyle={[
           styles.listContent,
           { paddingBottom: 96 + insets.bottom, maxWidth: 1040, width: '100%', alignSelf: 'center' },
@@ -1211,6 +1224,11 @@ const baseStyles = StyleSheet.create({
   },
   loadErrorText: { color: COLORS.onSurfaceMuted, fontSize: 14, textAlign: 'center' },
   listContent: { paddingBottom: SPACING.xl },
+  smartGuideFooterRow: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.md,
+    alignItems: 'flex-end',
+  },
   listingsGridRow: { paddingHorizontal: SPACING.md, gap: SPACING.md },
   hero: {
     height: 360,

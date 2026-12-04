@@ -199,16 +199,24 @@ const FullscreenImageViewer: React.FC<FullscreenImageViewerProps> = ({
 
   const canGoPrev = currentIndex > 0;
   const canGoNext = currentIndex < safeImages.length - 1;
+  const isWeb = Platform.OS === 'web';
+  const activeUri = safeImages[clampIndex(currentIndex, safeImages.length)];
 
   return (
     <Modal
       visible
+      transparent={isWeb}
       animationType="fade"
       statusBarTranslucent
       onRequestClose={handleClose}
     >
       <View
-        style={[styles.backdrop, { width: slideWidth, height: slideHeight, maxHeight: slideHeight }]}
+        style={[
+          styles.backdrop,
+          isWeb
+            ? styles.webBackdrop
+            : { width: slideWidth, height: slideHeight, maxHeight: slideHeight },
+        ]}
         testID={modalTestID}
       >
         <TouchableOpacity
@@ -221,72 +229,81 @@ const FullscreenImageViewer: React.FC<FullscreenImageViewerProps> = ({
           <Ionicons name="close" size={24} color={themeColors.white} />
         </TouchableOpacity>
 
-        <ScrollView
-          ref={listRef}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          decelerationRate="fast"
-          style={[styles.list, { width: slideWidth, height: slideHeight }]}
-          contentContainerStyle={[
-            styles.listContent,
-            { height: slideHeight },
-          ]}
-          onLayout={() => {
-            if (!needsInitialScrollRef.current || !visibleRef.current) return;
-            needsInitialScrollRef.current = false;
-            const targetIndex = clampIndex(currentIndexRef.current, safeImages.length);
-            programmaticScrollRef.current = true;
-            scrollToSlide(targetIndex, false);
-            if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
-            programmaticTimerRef.current = setTimeout(() => {
-              programmaticScrollRef.current = false;
-            }, 200);
-          }}
-          onMomentumScrollEnd={event => {
-            if (programmaticScrollRef.current || !visibleRef.current) return;
-            const nextIndex = clampIndex(
-              Math.round(event.nativeEvent.contentOffset.x / slideWidth),
-              safeImages.length
-            );
-            commitIndex(nextIndex);
-          }}
-          onScroll={
-            Platform.OS === 'web'
-              ? event => {
-                  if (programmaticScrollRef.current || !visibleRef.current) return;
-                  const offsetX = event.nativeEvent.contentOffset.x;
-                  if (webScrollTimerRef.current) clearTimeout(webScrollTimerRef.current);
-                  webScrollTimerRef.current = setTimeout(() => {
-                    commitIndex(Math.round(offsetX / slideWidth));
-                  }, 120);
-                }
-              : undefined
-          }
-          scrollEventThrottle={16}
-        >
-          {safeImages.map((uri, index) => (
-            <View
-              key={`fullscreen-viewer-${index}-${uri}`}
-              style={[
-                styles.slide,
-                {
-                  width: slideWidth,
-                  height: slideHeight,
-                  paddingTop: topBarHeight,
-                  paddingBottom: bottomBarHeight,
-                  paddingHorizontal: horizontalGutter,
-                },
-              ]}
-            >
-              <PropertyImage
-                uri={uri}
-                style={{ width: imageWidth, height: imageHeight }}
-                resizeMode="contain"
-              />
-            </View>
-          ))}
-        </ScrollView>
+        {isWeb ? (
+          <View
+            style={[
+              styles.slide,
+              styles.webStage,
+              {
+                paddingTop: topBarHeight,
+                paddingBottom: bottomBarHeight + (safeImages.length > 1 ? 22 : 0),
+                paddingHorizontal: horizontalGutter,
+              },
+            ]}
+          >
+            <PropertyImage
+              uri={activeUri}
+              style={{ width: imageWidth, height: imageHeight }}
+              resizeMode="contain"
+            />
+          </View>
+        ) : (
+          <ScrollView
+            ref={listRef}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            decelerationRate="fast"
+            style={[styles.list, { width: slideWidth, height: slideHeight }]}
+            contentContainerStyle={[
+              styles.listContent,
+              { height: slideHeight },
+            ]}
+            onLayout={() => {
+              if (!needsInitialScrollRef.current || !visibleRef.current) return;
+              needsInitialScrollRef.current = false;
+              const targetIndex = clampIndex(currentIndexRef.current, safeImages.length);
+              programmaticScrollRef.current = true;
+              scrollToSlide(targetIndex, false);
+              if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+              programmaticTimerRef.current = setTimeout(() => {
+                programmaticScrollRef.current = false;
+              }, 200);
+            }}
+            onMomentumScrollEnd={event => {
+              if (programmaticScrollRef.current || !visibleRef.current) return;
+              const nextIndex = clampIndex(
+                Math.round(event.nativeEvent.contentOffset.x / slideWidth),
+                safeImages.length
+              );
+              commitIndex(nextIndex);
+            }}
+            onScroll={undefined}
+            scrollEventThrottle={16}
+          >
+            {safeImages.map((uri, index) => (
+              <View
+                key={`fullscreen-viewer-${index}-${uri}`}
+                style={[
+                  styles.slide,
+                  {
+                    width: slideWidth,
+                    height: slideHeight,
+                    paddingTop: topBarHeight,
+                    paddingBottom: bottomBarHeight,
+                    paddingHorizontal: horizontalGutter,
+                  },
+                ]}
+              >
+                <PropertyImage
+                  uri={uri}
+                  style={{ width: imageWidth, height: imageHeight }}
+                  resizeMode="contain"
+                />
+              </View>
+            ))}
+          </ScrollView>
+        )}
 
         {safeImages.length > 1 && (
           <>
@@ -321,6 +338,20 @@ const FullscreenImageViewer: React.FC<FullscreenImageViewerProps> = ({
             >
               <Ionicons name="chevron-forward" size={26} color={themeColors.white} />
             </TouchableOpacity>
+
+            {isWeb && safeImages.length <= 12 && (
+              <View style={[styles.dotsWrap, { bottom: bottomSafeOffset + 48 }]}>
+                {safeImages.map((_, index) => (
+                  <TouchableOpacity
+                    key={`viewer-dot-${index}`}
+                    onPress={() => goToIndex(index)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${index + 1}/${safeImages.length}`}
+                    style={[styles.dot, index === currentIndex && styles.dotActive]}
+                  />
+                ))}
+              </View>
+            )}
           </>
         )}
 
@@ -328,7 +359,7 @@ const FullscreenImageViewer: React.FC<FullscreenImageViewerProps> = ({
           style={[styles.counterWrap, { bottom: bottomSafeOffset + 12 }]}
           pointerEvents="none"
         >
-          <Text style={styles.counterText} testID={counterTestID}>
+          <Text style={styles.counterText} numberOfLines={1} testID={counterTestID}>
             {currentIndex + 1}/{safeImages.length}
           </Text>
         </View>
@@ -346,6 +377,15 @@ const baseStyles = StyleSheet.create({
     position: 'relative',
     overflow: 'hidden',
   },
+  webBackdrop: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: COLORS.onSurface,
+  },
+  webStage: {
+    width: '100%',
+    height: '100%',
+  },
   list: {
     flex: 1,
   },
@@ -360,11 +400,13 @@ const baseStyles = StyleSheet.create({
   closeButton: {
     position: 'absolute',
     right: 18,
-    zIndex: 30,
+    zIndex: 35,
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: COLORS.scrim50,
+    backgroundColor: COLORS.scrimStrong,
+    borderWidth: 1,
+    borderColor: COLORS.overlayWhite35,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -372,11 +414,13 @@ const baseStyles = StyleSheet.create({
     position: 'absolute',
     top: '50%',
     marginTop: -24,
-    zIndex: 25,
+    zIndex: 35,
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: COLORS.scrim50,
+    backgroundColor: COLORS.scrimStrong,
+    borderWidth: 1,
+    borderColor: COLORS.overlayWhite35,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -389,22 +433,46 @@ const baseStyles = StyleSheet.create({
   navButtonDisabled: {
     opacity: 0.35,
   },
-  counterWrap: {
+  dotsWrap: {
     position: 'absolute',
     alignSelf: 'center',
-    zIndex: 25,
-    minWidth: 44,
+    zIndex: 35,
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 14,
     backgroundColor: COLORS.scrim50,
+  },
+  dot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: COLORS.overlayWhite50,
+  },
+  dotActive: {
+    width: 18,
+    backgroundColor: COLORS.white,
+  },
+  counterWrap: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: 35,
+    minWidth: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: COLORS.scrimStrong,
   },
   counterText: {
     color: COLORS.white,
     fontSize: 13,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
 });
 

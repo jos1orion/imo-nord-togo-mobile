@@ -1,9 +1,23 @@
 import { NextResponse } from 'next/server';
 import { requireAdminApi } from '../../../../lib/adminApiAuth';
+import {
+  applyCorsHeaders,
+  createCorsPreflightResponse,
+  rejectForbiddenOrigin,
+} from '../../../../lib/cors';
+
+const ALLOWED_METHODS = 'GET, OPTIONS';
+
+export async function OPTIONS(request: Request) {
+  return createCorsPreflightResponse(request, ALLOWED_METHODS);
+}
 
 export async function GET(request: Request) {
+  const forbidden = rejectForbiddenOrigin(request);
+  if (forbidden) return forbidden;
+
   const guard = await requireAdminApi(request);
-  if ('response' in guard) return guard.response;
+  if ('response' in guard) return applyCorsHeaders(request, guard.response, ALLOWED_METHODS);
   const { supabaseAdmin } = guard;
   const url = new URL(request.url);
   const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
@@ -27,7 +41,11 @@ export async function GET(request: Request) {
       profilesError: profilesError?.message,
       countError: countError?.message,
     });
-    return NextResponse.json({ error: 'Liste des utilisateurs impossible à charger.' }, { status: 500 });
+    return applyCorsHeaders(
+      request,
+      NextResponse.json({ error: 'Liste des utilisateurs impossible à charger.' }, { status: 500 }),
+      ALLOWED_METHODS,
+    );
   }
 
   const authUsers: { id: string; email?: string; email_confirmed_at?: string | null }[] = [];
@@ -38,7 +56,11 @@ export async function GET(request: Request) {
     });
     if (error) {
       console.error('Admin users auth lookup failed', error.message);
-      return NextResponse.json({ error: 'Liste des utilisateurs impossible à charger.' }, { status: 500 });
+      return applyCorsHeaders(
+        request,
+        NextResponse.json({ error: 'Liste des utilisateurs impossible à charger.' }, { status: 500 }),
+        ALLOWED_METHODS,
+      );
     }
     const pageUsers = data.users ?? [];
     authUsers.push(...pageUsers);
@@ -52,14 +74,18 @@ export async function GET(request: Request) {
       verified: Boolean(user.email_confirmed_at),
     },
   ]));
-  return NextResponse.json({
-    users: (profiles ?? []).map(profile => ({
-      ...profile,
-      email: authUsersById.get(profile.id)?.email ?? null,
-      verified: authUsersById.get(profile.id)?.verified ?? false,
-    })),
-    total: count ?? 0,
-    page,
-    pageSize,
-  });
+  return applyCorsHeaders(
+    request,
+    NextResponse.json({
+      users: (profiles ?? []).map(profile => ({
+        ...profile,
+        email: authUsersById.get(profile.id)?.email ?? null,
+        verified: authUsersById.get(profile.id)?.verified ?? false,
+      })),
+      total: count ?? 0,
+      page,
+      pageSize,
+    }),
+    ALLOWED_METHODS,
+  );
 }

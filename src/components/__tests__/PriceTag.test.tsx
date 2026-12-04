@@ -31,16 +31,16 @@ const withoutDefaultCurrency = (price: number): string =>
   formatPrice(price).replace(/ FCFA$/, '');
 
 describe('PriceTag', () => {
-  it('formate un prix numérique avec le formateur existant sans inventer de devise', () => {
+  it('formate un prix numérique avec la devise par défaut FCFA', () => {
     const tree = renderPriceTag({ price: 25_000_000 });
 
-    expect(getPriceText(tree)).toBe(withoutDefaultCurrency(25_000_000));
+    expect(getPriceText(tree)).toBe(formatPrice(25_000_000));
   });
 
   it('accepte un prix sous forme de chaîne numérique', () => {
     const tree = renderPriceTag({ price: '25000000' });
 
-    expect(getPriceText(tree)).toBe(withoutDefaultCurrency(25_000_000));
+    expect(getPriceText(tree)).toBe(formatPrice(25_000_000));
   });
 
   it('affiche la devise explicitement fournie', () => {
@@ -49,11 +49,11 @@ describe('PriceTag', () => {
     expect(getPriceText(tree)).toBe(`${withoutDefaultCurrency(25_000_000)} EUR`);
   });
 
-  it('n’ajoute pas de devise quand elle est absente', () => {
-    const tree = renderPriceTag({ price: 125_000 });
+  it('utilise FCFA quand la devise est absente ou vide', () => {
+    const tree = renderPriceTag({ price: 125_000, currency: '   ' });
 
-    expect(getPriceText(tree)).toBe(withoutDefaultCurrency(125_000));
-    expect(getPriceText(tree)).not.toContain('FCFA');
+    expect(getPriceText(tree)).toBe(formatPrice(125_000));
+    expect(getPriceText(tree)).toContain('FCFA');
   });
 
   it('affiche correctement un prix nul', () => {

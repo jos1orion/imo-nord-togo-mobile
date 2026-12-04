@@ -470,6 +470,48 @@ const PropertyDetailScreen: React.FC = () => {
             ))}
           </View>
         )}
+        {(isLargeViewport || Platform.OS === 'web') && displayImages.length > 1 && (
+          <>
+            <TouchableOpacity
+              style={[
+                styles.galleryNavButton,
+                styles.galleryNavPrev,
+                activeImageIndex === 0 && styles.galleryNavDisabled,
+              ]}
+              onPress={() => {
+                const prevIndex = Math.max(0, activeImageIndex - 1);
+                activeImageIndexRef.current = prevIndex;
+                setActiveImageIndex(prevIndex);
+                setViewerIndex(prevIndex);
+                scrollMainGallery(prevIndex, true);
+              }}
+              disabled={activeImageIndex === 0}
+              accessibilityRole="button"
+              accessibilityLabel={t('a11y_prev_photo')}
+            >
+              <Ionicons name="chevron-back" size={22} color={themeColors.white} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.galleryNavButton,
+                styles.galleryNavNext,
+                activeImageIndex >= displayImages.length - 1 && styles.galleryNavDisabled,
+              ]}
+              onPress={() => {
+                const nextIndex = Math.min(displayImages.length - 1, activeImageIndex + 1);
+                activeImageIndexRef.current = nextIndex;
+                setActiveImageIndex(nextIndex);
+                setViewerIndex(nextIndex);
+                scrollMainGallery(nextIndex, true);
+              }}
+              disabled={activeImageIndex >= displayImages.length - 1}
+              accessibilityRole="button"
+              accessibilityLabel={t('a11y_next_photo')}
+            >
+              <Ionicons name="chevron-forward" size={22} color={themeColors.white} />
+            </TouchableOpacity>
+          </>
+        )}
         <View
           style={[styles.imageCounter, isLargeViewport && styles.imageCounterDesktop]}
           pointerEvents="none"
@@ -478,7 +520,7 @@ const PropertyDetailScreen: React.FC = () => {
           accessibilityLabel={`${activeImageIndex + 1}/${displayImages.length}`}
           testID="detail-image-counter"
         >
-          <Text style={styles.imageCounterText}>{activeImageIndex + 1}/{displayImages.length}</Text>
+          <Text style={styles.imageCounterText} numberOfLines={1}>{activeImageIndex + 1}/{displayImages.length}</Text>
         </View>
       </View>
 
@@ -784,7 +826,7 @@ const PropertyDetailScreen: React.FC = () => {
             onPress={handleContactAgent}
           >
             <Ionicons name="call" size={17} color={themeColors.primary} />
-            <Text style={styles.contactQuickText} numberOfLines={1}>{t('call')}</Text>
+            <Text style={[styles.contactQuickText, isCompactMobile && styles.quickButtonTextCompact]} numberOfLines={1}>{t('call')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.whatsappQuick, isCompactMobile && styles.quickButtonCompact]}
@@ -792,7 +834,7 @@ const PropertyDetailScreen: React.FC = () => {
             onPress={handleWhatsApp}
           >
             <Ionicons name="logo-whatsapp" size={17} color={themeColors.white} />
-            <Text style={styles.whatsappQuickText} numberOfLines={1}>WhatsApp</Text>
+            <Text style={[styles.whatsappQuickText, isCompactMobile && styles.quickButtonTextCompact]} numberOfLines={1}>WhatsApp</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.shareQuick, isCompactMobile && styles.quickButtonCompact]}
@@ -800,7 +842,7 @@ const PropertyDetailScreen: React.FC = () => {
             onPress={handleShare}
           >
             <Ionicons name="share-social" size={17} color={themeColors.primary} />
-            <Text style={styles.shareText} numberOfLines={1}>{t('share')}</Text>
+            <Text style={[styles.shareText, isCompactMobile && styles.quickButtonTextCompact]} numberOfLines={1}>{t('share')}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -893,6 +935,10 @@ const baseStyles = StyleSheet.create({
     position: 'absolute',
     right: 14,
     bottom: 34,
+    zIndex: 10,
+    minWidth: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 12,
@@ -901,7 +947,30 @@ const baseStyles = StyleSheet.create({
   imageCounterDesktop: {
     bottom: 14,
   },
-  imageCounterText: { color: COLORS.white, fontSize: 13, fontWeight: '700' },
+  imageCounterText: { color: COLORS.white, fontSize: 13, fontWeight: '700', flexShrink: 0 },
+  galleryNavButton: {
+    position: 'absolute',
+    top: '50%',
+    marginTop: -20,
+    zIndex: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.scrimStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.overlayWhite35,
+  },
+  galleryNavPrev: {
+    left: 14,
+  },
+  galleryNavNext: {
+    right: 14,
+  },
+  galleryNavDisabled: {
+    opacity: 0.35,
+  },
   imageDot: {
     width: 8,
     height: 8,
@@ -1387,9 +1456,13 @@ const baseStyles = StyleSheet.create({
     gap: 6,
   },
   quickButtonCompact: {
-    paddingHorizontal: 8,
-    paddingVertical: 12,
+    paddingHorizontal: 6,
+    paddingVertical: 11,
     gap: 4,
+  },
+  quickButtonTextCompact: {
+    fontSize: 12,
+    flexShrink: 1,
   },
   shareButton: {
     flex: 1,

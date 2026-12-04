@@ -42,6 +42,8 @@ const parsePrice = (price?: number | string | null): number | null => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
+const DEFAULT_CURRENCY = 'FCFA';
+
 export const formatPriceTagValue = (
   price?: number | string | null,
   currency?: string | null
@@ -50,8 +52,8 @@ export const formatPriceTagValue = (
   if (parsedPrice === null) return '—';
 
   const formattedPrice = formatPrice(parsedPrice).replace(/ FCFA$/, '');
-  const currencyLabel = currency?.trim();
-  return currencyLabel ? `${formattedPrice} ${currencyLabel}` : formattedPrice;
+  const currencyLabel = currency?.trim() || DEFAULT_CURRENCY;
+  return `${formattedPrice} ${currencyLabel}`;
 };
 
 const PriceTag: React.FC<PriceTagProps> = ({

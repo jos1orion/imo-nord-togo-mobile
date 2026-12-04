@@ -39,6 +39,10 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.next({ request });
   }
 
+  if (request.method === 'OPTIONS' && path.startsWith('/api/admin/')) {
+    return NextResponse.next({ request });
+  }
+
   // Si l'administrateur a déverrouillé via le mot de passe Render
   const isMasterAdmin = request.cookies.get('render_admin_session')?.value === 'true';
   if (isMasterAdmin) {

@@ -484,11 +484,13 @@ const AppContent = () => {
     );
   }
 
+  const FLOATING_SMART_GUIDE_ROUTES = new Set(['Profile', 'Agent']);
+  const DESKTOP_GUTTER_SMART_GUIDE_ROUTES = new Set(['Home', 'Listings', 'Profile', 'Agent', 'PropertyDetail']);
   const showFloatingSmartGuide = Boolean(
-    activeRouteName &&
-      activeRouteName !== 'Onboarding' &&
-      activeRouteName !== 'Publish' &&
-      (activeRouteName !== 'PropertyDetail' || viewportWidth >= 1360)
+    smartGuideEnabled &&
+      activeRouteName &&
+      (FLOATING_SMART_GUIDE_ROUTES.has(activeRouteName) ||
+        (DESKTOP_GUTTER_SMART_GUIDE_ROUTES.has(activeRouteName) && viewportWidth >= 1360))
   );
 
   return (

@@ -55,6 +55,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
 
   const cardWidth = cardWidthProp ?? (compact ? Math.min(width * 0.8, 340) : Math.min(width - 32, 480));
   const carouselWidth = Math.max(1, cardWidth - 2);
+  const imageHeight = compact ? 176 : cardWidth >= 340 ? Math.min(270, Math.round(cardWidth * 0.56)) : 205;
   const isNarrowCard = cardWidth < 220;
   const isCompactFooter = cardWidth <= 250;
   const { toggleFavorite, isFavorite, propertyStats, tType, t, language } = useApp();
@@ -229,7 +230,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
         cardAnimatedStyle,
       ]}
     >
-      <View style={[styles.imageContainer, compact && styles.imageContainerCompact]}>
+      <View style={[styles.imageContainer, { height: imageHeight }]}>
         <ScrollView
           ref={cardScrollRef}
           horizontal
@@ -373,7 +374,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
               testID="property-card-image-counter"
               accessibilityLabel={`${activeImageIndex + 1}/${displayImages.length}`}
             >
-              <Text style={styles.imageCounterText}>{activeImageIndex + 1}/{displayImages.length}</Text>
+              <Text style={styles.imageCounterText} numberOfLines={1}>{activeImageIndex + 1}/{displayImages.length}</Text>
             </View>
           </>
         )}
@@ -526,17 +527,18 @@ const baseStyles = StyleSheet.create({
     position: 'absolute',
     top: 10,
     left: 10,
-    right: 66,
+    right: 72,
     zIndex: 10,
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
+    overflow: 'hidden',
   },
   topLeftBadgesNarrow: {
     top: 8,
     left: 8,
-    right: 62,
+    right: 68,
     gap: 4,
   },
   cardBadge: {
@@ -632,6 +634,10 @@ const baseStyles = StyleSheet.create({
     position: 'absolute',
     right: 10,
     bottom: 8,
+    zIndex: 20,
+    minWidth: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: 12,
@@ -641,6 +647,7 @@ const baseStyles = StyleSheet.create({
     color: COLORS.white,
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 0,
   },
   cardThumbsRow: {
     flexDirection: 'row',
@@ -686,8 +693,11 @@ const baseStyles = StyleSheet.create({
   statusBadgeRow: {
     position: 'absolute',
     left: 10,
+    right: 64,
     bottom: 10,
+    zIndex: 10,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
   },
   statusBadgeRowNarrow: {
@@ -762,6 +772,7 @@ const baseStyles = StyleSheet.create({
     position: 'absolute',
     top: 12,
     right: 12,
+    zIndex: 20,
     width: 48,
     height: 48,
     borderRadius: 24,
@@ -774,7 +785,7 @@ const baseStyles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.18,
     shadowRadius: 4,
-    elevation: 4,
+    elevation: 6,
   },
   favoriteButtonNarrow: {
     top: 10,
@@ -785,15 +796,16 @@ const baseStyles = StyleSheet.create({
   },
   likesBadge: {
     position: 'absolute',
-    top: 76,
+    top: 66,
     right: 12,
+    zIndex: 20,
     backgroundColor: COLORS.overlaySlate75,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 10,
   },
   likesBadgeNarrow: {
-    top: 64,
+    top: 62,
     right: 10,
   },
   likesBadgeEmpty: {
