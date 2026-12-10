@@ -1,9 +1,11 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { analyzeSmartTrust, type SmartTrustAssessment, type TrustRisk } from '../lib/analysis/smartTrust';
 import type { AdminSmartTrustData, SmartTrustReview } from '../lib/analysis/smartTrustData';
 import { useThemeColors, type ThemePalette } from '../theme/useThemedStyles';
+import { RADIUS, SPACING, getShadowStyle } from '../theme/spacing';
 
 const riskText: Record<TrustRisk, { fr: string; en: string }> = {
   consistent: { fr: 'Aucun signal détecté', en: 'No signal detected' },
@@ -45,6 +47,7 @@ const AgentSmartTrustPanel = () => {
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const tx = useCallback((fr: string, en: string) => language === 'fr' ? fr : en, [language]);
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -70,42 +73,123 @@ const AgentSmartTrustPanel = () => {
     return () => clearTimeout(task);
   }, [refresh]);
 
+  const visibleAssessments = showAll ? assessments : assessments.slice(0, 2);
+
   return (
-    <View style={[baseCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: colors.onSurface, fontSize: 17, fontWeight: '800' }}>Smart Trust</Text>
-          <Text style={{ color: colors.onSurfaceMuted, marginTop: 3, fontSize: 12 }}>{tx('Contrôle de cohérence de vos propres annonces', 'Consistency checks for your own listings')}</Text>
+    <View style={[
+      baseCard,
+      {
+        backgroundColor: colors.surface,
+        borderColor: colors.border,
+        borderRadius: RADIUS.xl,
+        padding: SPACING.lg,
+        marginTop: SPACING.lg,
+        ...getShadowStyle(colors.shadow, 6, 16, 0.06, 2),
+      },
+    ]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACING.sm }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, flex: 1 }}>
+          <View style={{
+            width: 38,
+            height: 38,
+            borderRadius: RADIUS.md,
+            backgroundColor: colors.primaryContainer,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}>
+            <Ionicons name="shield-checkmark-outline" size={19} color={colors.primary} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: colors.onSurface, fontSize: 17, fontWeight: '800' }}>Smart Trust</Text>
+            <Text style={{ color: colors.onSurfaceMuted, marginTop: 1, fontSize: 12 }} numberOfLines={1}>
+              {tx('Contrôle de cohérence de vos annonces', 'Consistency checks for your listings')}
+            </Text>
+          </View>
         </View>
-        <TouchableOpacity onPress={() => void refresh()} disabled={loading} accessibilityRole="button" style={{ backgroundColor: colors.primary, borderRadius: 9, paddingHorizontal: 11, paddingVertical: 8 }}>
-          <Text style={{ color: colors.onPrimary, fontWeight: '700' }}>{tx('Actualiser', 'Refresh')}</Text>
+        <TouchableOpacity
+          onPress={() => void refresh()}
+          disabled={loading}
+          accessibilityRole="button"
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 5,
+            backgroundColor: colors.primary,
+            borderRadius: RADIUS.full,
+            paddingHorizontal: 12,
+            paddingVertical: 7,
+          }}
+        >
+          {loading ? (
+            <ActivityIndicator size="small" color={colors.onPrimary} />
+          ) : (
+            <Ionicons name="refresh" size={14} color={colors.onPrimary} />
+          )}
+          <Text style={{ color: colors.onPrimary, fontSize: 12, fontWeight: '700' }}>
+            {tx('Actualiser', 'Refresh')}
+          </Text>
         </TouchableOpacity>
       </View>
       {loading && !loaded ? <ActivityIndicator color={colors.primary} style={{ marginVertical: 18 }} /> : null}
       {error ? <Text accessibilityRole="alert" style={{ color: colors.danger, marginTop: 10 }}>{error}</Text> : null}
-      {loaded && properties.length === 0 ? <Text style={{ color: colors.onSurfaceMuted, marginTop: 12 }}>{tx('Aucune annonce à contrôler.', 'No listings to check.')}</Text> : null}
-      {!loaded && !loading && !error ? <Text style={{ color: colors.onSurfaceMuted, marginTop: 12 }}>{tx('Les contrôles se chargent à la demande.', 'Checks load on demand.')}</Text> : null}
-      {assessments.map((assessment: SmartTrustAssessment) => {
-        const property = byId.get(assessment.propertyId);
-        if (!property) return null;
-        return (
-          <View key={assessment.propertyId} style={{ borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 11, marginTop: 11 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <Text numberOfLines={1} style={{ color: colors.onSurface, fontWeight: '700', flex: 1 }}>{property.title || tx('Annonce sans titre', 'Untitled listing')}</Text>
-              <Text style={{ color: riskColor(assessment.risk, colors), fontWeight: '700', fontSize: 12 }}>{riskLabel(assessment.risk, language)}</Text>
-            </View>
-            <Text style={{ color: colors.onSurfaceMuted, fontSize: 12, marginTop: 4 }}>
-              {assessment.score === null ? tx('Score : indisponible', 'Score: unavailable') : `${tx('Score heuristique', 'Heuristic score')}: ${assessment.score}/100`}
-            </Text>
-            {assessment.signals.length ? assessment.signals.map((signal, index) => (
-              <View key={`${signal.kind}-${index}`} style={{ marginTop: 9, paddingLeft: 9, borderLeftWidth: 2, borderLeftColor: riskColor(assessment.risk, colors) }}>
-                <Text style={{ color: colors.onSurface, fontSize: 13, fontWeight: '600' }}>{signal.reason}</Text>
-                <Text style={{ color: colors.onSurfaceMuted, fontSize: 12, marginTop: 3 }}>{signal.recommendation}</Text>
+      {loaded && properties.length === 0 ? <Text style={{ color: colors.onSurfaceMuted, marginTop: 12, fontSize: 13 }}>{tx('Aucune annonce à contrôler.', 'No listings to check.')}</Text> : null}
+      {!loaded && !loading && !error ? <Text style={{ color: colors.onSurfaceMuted, marginTop: 12, fontSize: 13 }}>{tx('Les contrôles se chargent à la demande.', 'Checks load on demand.')}</Text> : null}
+      {assessments.length > 0 ? (
+        <View style={{ marginTop: 14, gap: 8 }}>
+          {visibleAssessments.map((assessment: SmartTrustAssessment) => {
+            const property = byId.get(assessment.propertyId);
+            if (!property) return null;
+            const badgeColor = riskColor(assessment.risk, colors);
+            return (
+              <View
+                key={assessment.propertyId}
+                style={{
+                  borderRadius: RADIUS.md,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  backgroundColor: colors.surfaceMuted,
+                  padding: 12,
+                  gap: 6,
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <Text numberOfLines={1} style={{ color: colors.onSurface, fontWeight: '700', fontSize: 13, flex: 1 }}>
+                    {property.title || tx('Annonce sans titre', 'Untitled listing')}
+                  </Text>
+                  <View style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: RADIUS.full,
+                    backgroundColor: colors.surface,
+                    borderWidth: 1,
+                    borderColor: badgeColor,
+                  }}>
+                    <Text style={{ color: badgeColor, fontWeight: '700', fontSize: 11 }}>
+                      {riskLabel(assessment.risk, language)}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={{ color: colors.onSurfaceMuted, fontSize: 12 }}>
+                  {assessment.score === null ? tx('Score : indisponible', 'Score: unavailable') : `${tx('Score cohérence', 'Consistency score')}: ${assessment.score}/100`}
+                </Text>
+                {assessment.signals.length ? assessment.signals.slice(0, 2).map((signal, index) => (
+                  <View key={`${signal.kind}-${index}`} style={{ marginTop: 4, paddingLeft: 9, borderLeftWidth: 2, borderLeftColor: badgeColor }}>
+                    <Text style={{ color: colors.onSurface, fontSize: 12, fontWeight: '600' }}>{signal.reason}</Text>
+                    <Text style={{ color: colors.onSurfaceMuted, fontSize: 11, marginTop: 2 }}>{signal.recommendation}</Text>
+                  </View>
+                )) : <Text style={{ color: colors.onSurfaceMuted, fontSize: 12 }}>{tx('Aucun problème détecté par les contrôles disponibles.', 'No issue detected by available checks.')}</Text>}
               </View>
-            )) : <Text style={{ color: colors.onSurfaceMuted, fontSize: 12, marginTop: 7 }}>{tx('Aucun problème détecté par les contrôles disponibles. Cela ne constitue pas une certification du bien.', 'No issue detected by available checks. This does not certify the listing.')}</Text>}
-          </View>
-        );
-      })}
+            );
+          })}
+          {assessments.length > 2 ? (
+            <TouchableOpacity onPress={() => setShowAll(prev => !prev)} accessibilityRole="button" style={{ alignSelf: 'flex-start', marginTop: 2 }}>
+              <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
+                {showAll ? tx('Réduire', 'Show less') : tx(`Voir tout (${assessments.length})`, `Show all (${assessments.length})`)}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
       <Text style={{ color: colors.onSurfaceMuted, fontSize: 11, lineHeight: 15, marginTop: 12 }}>{tx('Ces contrôles sont indicatifs. Ils ne sont pas une preuve de fraude ; les informations de modération sont réservées à l’administration.', 'These checks are indicative, not proof of fraud. Moderation information is restricted to administrators.')}</Text>
     </View>
   );

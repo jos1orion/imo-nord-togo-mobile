@@ -111,8 +111,10 @@ const OnboardingScreen: React.FC<Props> = ({ onComplete }) => {
               style={styles.bgImage}
               resizeMode="cover"
             >
-              {/* Luxury gradient overlay */}
+              {/* Soft luminous luxury overlay */}
               <View style={styles.gradientOverlay} />
+              <View style={styles.softAmbientGlow} />
+              <View style={styles.bottomScrim} />
 
               <View style={[styles.topBar, { paddingTop: insets.top > 0 ? 0 : 16 }]}>
                 <View style={styles.badgeContainer}>
@@ -190,7 +192,21 @@ const baseStyles = StyleSheet.create({
   },
   gradientOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(7, 10, 18, 0.72)',
+    backgroundColor: 'rgba(12, 18, 32, 0.44)',
+  },
+  softAmbientGlow: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(255, 246, 224, 0.08)',
+    pointerEvents: 'none',
+  },
+  bottomScrim: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '52%',
+    backgroundColor: 'rgba(10, 15, 28, 0.36)',
+    pointerEvents: 'none',
   },
   topBar: {
     flexDirection: 'row',
@@ -202,26 +218,26 @@ const baseStyles = StyleSheet.create({
   badgeContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(212, 175, 55, 0.15)',
+    backgroundColor: 'rgba(255, 248, 225, 0.18)',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(212, 175, 55, 0.35)',
+    borderColor: 'rgba(232, 196, 114, 0.55)',
   },
   badgeText: {
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 1.5,
-    color: '#F3E5AB',
+    color: '#F7E9B8',
   },
   skipButton: {
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: 'rgba(255, 255, 255, 0.28)',
   },
   skipText: {
     fontSize: 13,
@@ -237,9 +253,9 @@ const baseStyles = StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 18,
-    backgroundColor: 'rgba(212, 175, 55, 0.15)',
+    backgroundColor: 'rgba(232, 196, 114, 0.22)',
     borderWidth: 1,
-    borderColor: 'rgba(212, 175, 55, 0.4)',
+    borderColor: 'rgba(232, 196, 114, 0.55)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 20,
@@ -266,7 +282,7 @@ const baseStyles = StyleSheet.create({
   slideBody: {
     fontSize: 16,
     lineHeight: 24,
-    color: 'rgba(255, 255, 255, 0.75)',
+    color: 'rgba(255, 255, 255, 0.90)',
     fontWeight: '400',
   },
   footerContainer: {

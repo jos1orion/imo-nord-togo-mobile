@@ -56,14 +56,10 @@ const MASTER_ADMIN_USER: User = {
   factors: [],
 };
 
-function checkHasMasterCookie(): boolean {
-  if (typeof document === 'undefined') return false;
-  return document.cookie.includes('render_admin_session=true');
-}
-
 export const useSession = (): SessionState => {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [isMasterAdmin, setIsMasterAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,23 +83,38 @@ export const useSession = (): SessionState => {
 
   useEffect(() => {
     let mounted = true;
-    supabase.auth.getSession().then(async ({ data }) => {
+    const initSession = async () => {
+      const { data } = await supabase.auth.getSession();
       if (!mounted) return;
       const sessionUser = data.session?.user ?? null;
       if (sessionUser) {
         setUser(sessionUser);
         await fetchProfile(sessionUser.id);
+      } else {
+        try {
+          const res = await fetch('/api/auth/master-session', { credentials: 'same-origin' });
+          if (res.ok) {
+            const payload = (await res.json()) as { isMasterAdmin?: boolean };
+            if (mounted && payload.isMasterAdmin) {
+              setIsMasterAdmin(true);
+            }
+          }
+        } catch {
+          // Ignore network errors while checking master session
+        }
       }
       if (!mounted) return;
       setLoading(false);
-    });
+    };
+
+    void initSession();
 
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
       const sessionUser = session?.user ?? null;
       if (sessionUser) {
         setUser(sessionUser);
         void fetchProfile(sessionUser.id);
-      } else if (!checkHasMasterCookie()) {
+      } else if (!isMasterAdmin) {
         setUser(null);
         setProfile(null);
         setError(null);
@@ -114,20 +125,19 @@ export const useSession = (): SessionState => {
       mounted = false;
       authListener.subscription.unsubscribe();
     };
-  }, [fetchProfile]);
+  }, [fetchProfile, isMasterAdmin]);
 
   return useMemo(() => {
-    const isMaster = checkHasMasterCookie();
-    const effectiveUser = user || (isMaster ? MASTER_ADMIN_USER : null);
-    const effectiveProfile = profile || (isMaster ? MASTER_ADMIN_PROFILE : null);
-    const effectiveLoading = isMaster ? false : loading;
+    const effectiveUser = user || (isMasterAdmin ? MASTER_ADMIN_USER : null);
+    const effectiveProfile = profile || (isMasterAdmin ? MASTER_ADMIN_PROFILE : null);
+    const effectiveLoading = isMasterAdmin ? false : loading;
 
     return {
       user: effectiveUser,
       profile: effectiveProfile,
       loading: effectiveLoading,
       error,
-      isMasterAdmin: isMaster,
+      isMasterAdmin,
     };
-  }, [user, profile, loading, error]);
+  }, [user, profile, loading, error, isMasterAdmin]);
 };

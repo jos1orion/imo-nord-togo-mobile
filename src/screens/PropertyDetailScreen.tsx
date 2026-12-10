@@ -424,8 +424,7 @@ const PropertyDetailScreen: React.FC = () => {
             ))}
           </ScrollView>
         <View
-          style={[styles.imageOverlay, { paddingTop: Math.max(insets.top + 12, 16) }]}
-          pointerEvents="box-none"
+          style={[styles.imageOverlay, { paddingTop: Math.max(insets.top + 12, 16), pointerEvents: 'box-none' }]}
         >
           <TouchableOpacity
             style={styles.backButton}
@@ -436,7 +435,7 @@ const PropertyDetailScreen: React.FC = () => {
             <Ionicons name="arrow-back" size={24} color={themeColors.onSurface} />
           </TouchableOpacity>
 
-          <View style={styles.overlayRightActions} pointerEvents="box-none">
+          <View style={[styles.overlayRightActions, { pointerEvents: 'box-none' }]}>
             <View style={[styles.typeBadge, { backgroundColor: PROPERTY_TYPE_COLORS[property.type] }]}>
               <Text style={styles.typeText} numberOfLines={1}>{tType(property.type)}</Text>
             </View>
@@ -457,8 +456,7 @@ const PropertyDetailScreen: React.FC = () => {
         </View>
         {displayImages.length > 1 && (
           <View
-            style={[styles.imageDots, isLargeViewport && styles.imageDotsDesktop]}
-            pointerEvents="none"
+            style={[styles.imageDots, isLargeViewport && styles.imageDotsDesktop, { pointerEvents: 'none' }]}
             testID="detail-image-dots"
           >
             {displayImages.map((_, index) => (
@@ -513,8 +511,7 @@ const PropertyDetailScreen: React.FC = () => {
           </>
         )}
         <View
-          style={[styles.imageCounter, isLargeViewport && styles.imageCounterDesktop]}
-          pointerEvents="none"
+          style={[styles.imageCounter, isLargeViewport && styles.imageCounterDesktop, { pointerEvents: 'none' }]}
           accessible
           accessibilityRole="text"
           accessibilityLabel={`${activeImageIndex + 1}/${displayImages.length}`}

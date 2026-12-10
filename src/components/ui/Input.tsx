@@ -122,7 +122,7 @@ const Input: React.FC<InputProps> = ({
           </TouchableOpacity>
         )}
       </View>
-      {(helperText || error) && (
+      {Boolean(helperText || error) && (
         <Text style={[styles.helperText, hasError && styles.errorText]}>
           {error || helperText}
         </Text>

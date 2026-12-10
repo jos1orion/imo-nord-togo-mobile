@@ -172,7 +172,7 @@ const SearchBar: React.FC<SearchBarProps> = ({
       Animated.timing(translateX, {
         toValue: endX,
         duration,
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       })
     );
     animationRef.current = anim;
@@ -306,7 +306,6 @@ const SearchBar: React.FC<SearchBarProps> = ({
         />
         {value.length === 0 && (
           <Animated.View
-            pointerEvents="none"
             style={[styles.placeholderWrap, { transform: [{ translateX }] }]}
           >
             <Text
@@ -378,6 +377,8 @@ const baseStyles = StyleSheet.create({
   placeholderWrap: {
     position: 'absolute',
     left: 0,
+    right: 0,
+    pointerEvents: 'none',
   },
   placeholderText: {
     fontSize: 15,

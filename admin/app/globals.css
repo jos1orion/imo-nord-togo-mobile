@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   color-scheme: dark;
   --bg: #0a111c;
   --bg-accent: #101b2a;
@@ -4366,4 +4366,67 @@ input[type="radio"] {
   .login-showcase-eyebrow {
     display: block;
   }
+}
+
+.dashboard-quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.dashboard-quick-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.dashboard-quick-pill:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.dashboard-quick-pill strong {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(230, 187, 112, 0.16);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dashboard-ratio-bar {
+  display: flex;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-3);
+  margin-top: 14px;
+  margin-bottom: 6px;
+}
+
+.dashboard-ratio-segment {
+  display: block;
+  height: 100%;
+}
+
+.dashboard-ratio-segment.is-active {
+  background: var(--accent-2);
+}
+
+.dashboard-ratio-segment.is-pending {
+  background: var(--accent);
+}
+
+.dashboard-ratio-segment.is-occupied {
+  background: #6fa8dc;
 }

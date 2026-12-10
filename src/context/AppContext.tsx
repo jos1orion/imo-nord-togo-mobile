@@ -2580,7 +2580,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           sender_id: currentUser.id,
           receiver_id: receiverId,
           property_id: propertyId ?? null,
-          content,
+          content: validation.trimmedContent ?? content.trim(),
           read: false,
           type: propertyId ? 'property_link' : 'text',
         })

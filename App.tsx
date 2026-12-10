@@ -52,6 +52,7 @@ import { SmartGuideFloatingButton } from './src/components/SmartGuideFloatingBut
 import { createPaperTheme } from './src/theme/paperTheme';
 import { THEME_PALETTES } from './src/theme/colors';
 import { typography } from './src/theme/typography';
+import { getShadowStyle } from './src/theme/spacing';
 import {
   exchangeAuthCallback,
   getAuthCallbackUrl,
@@ -181,11 +182,7 @@ const TabNavigator = () => {
           paddingBottom: Math.max(insets.bottom, 10),
           paddingTop: 8,
           height: 72 + Math.max(insets.bottom, 10),
-          shadowColor: colors.shadow,
-          shadowOffset: { width: 0, height: -3 },
-          shadowOpacity: theme !== 'light' ? 0 : 0.06,
-          shadowRadius: 10,
-          elevation: 10,
+          ...getShadowStyle(colors.shadow, -3, 10, theme !== 'light' ? 0 : 0.06, 10),
         },
         tabBarHideOnKeyboard: true,
         tabBarLabelStyle: {
@@ -583,12 +580,12 @@ const AppContent = () => {
       </SmartGuideTriggerProvider>
       {showFloatingSmartGuide ? (
         <View
-          pointerEvents="box-none"
           style={{
             position: 'absolute',
             right: 16,
             bottom: 88 + insets.bottom,
             zIndex: 10,
+            pointerEvents: 'box-none',
           }}
         >
           <SmartGuideFloatingButton onPress={() => setSmartGuideVisible(true)} />

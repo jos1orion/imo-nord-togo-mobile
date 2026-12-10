@@ -34,7 +34,7 @@ import { getGridCardWidth, getNumColumns } from '../utils/responsiveColumns';
 import { isFeaturedProperty, isPublicProperty } from '../utils/propertyVisibility';
 import { COLORS, type ThemePalette } from '../theme/colors';
 import { useThemeColors, useThemedStyles } from '../theme/useThemedStyles';
-import { RADIUS, SPACING } from '../theme/spacing';
+import { RADIUS, SPACING, getShadowStyle } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import heroImage from '../../assets/branding/maison-ocre.jpg';
 import { canAgentPublishFromApk } from '../lib/publishing';
@@ -573,7 +573,7 @@ const HomeScreen: React.FC = () => {
       <Animated.View entering={FadeInDown.duration(500)} style={[styles.hero, width < 360 && styles.heroCompact]}>
         <ImageBackground source={heroImage} style={styles.heroImage} imageStyle={styles.heroImageCorners}>
           <View style={styles.heroScrim} />
-          <View pointerEvents="none" style={styles.heroGradient}>
+          <View style={styles.heroGradient}>
             {HERO_SCRIM_STOPS.map((backgroundColor, index) => (
               <View
                 key={`hero-scrim-${index}`}
@@ -865,7 +865,7 @@ const HomeScreen: React.FC = () => {
           </TouchableOpacity>
           <TouchableOpacity style={styles.searchSubmit} onPress={handleSearch} accessibilityRole="button">
             <Text style={styles.searchSubmitText}>{t('home_explore')}</Text>
-            <Ionicons name="arrow-forward" size={16} color={colors.onBrand} />
+            <Ionicons name="arrow-forward" size={16} color={colors.onPrimary} />
           </TouchableOpacity>
         </View>
       </Animated.View>
@@ -938,7 +938,7 @@ const HomeScreen: React.FC = () => {
                   <Ionicons
                     name={item.icon}
                     size={21}
-                    color={active ? colors.onBrand : PROPERTY_TYPE_COLORS[item.type]}
+                    color={active ? colors.onPrimary : PROPERTY_TYPE_COLORS[item.type]}
                   />
                 </View>
                 <Text style={[styles.categoryName, active && styles.categoryNameActive]} numberOfLines={1}>
@@ -981,7 +981,7 @@ const HomeScreen: React.FC = () => {
                   <Ionicons
                     name="location-outline"
                     size={14}
-                    color={active ? colors.onBrand : colors.primary}
+                    color={active ? colors.onPrimary : colors.primary}
                   />
                   <Text style={[styles.neighborhoodChipText, active && styles.neighborhoodChipTextActive]}>
                     {item}
@@ -1291,7 +1291,7 @@ const baseStyles = StyleSheet.create({
   heroImage: { flex: 1 },
   heroImageCorners: { borderRadius: RADIUS.xl },
   heroScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(8, 24, 42, 0.18)' },
-  heroGradient: { ...StyleSheet.absoluteFill, flexDirection: 'column' },
+  heroGradient: { ...StyleSheet.absoluteFill, flexDirection: 'column', pointerEvents: 'none' },
   heroGradientStop: { flex: 1 },
   heroContent: {
     flex: 1,
@@ -1364,11 +1364,7 @@ const baseStyles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    shadowColor: COLORS.premiumShadow,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    elevation: 2,
+    ...getShadowStyle(COLORS.premiumShadow, 4, 12, 0.06, 2),
   },
   searchToggleLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: SPACING.md, minWidth: 0 },
   searchToggleRight: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
@@ -1380,11 +1376,7 @@ const baseStyles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    shadowColor: COLORS.premiumShadow,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.08,
-    shadowRadius: 16,
-    elevation: 3,
+    ...getShadowStyle(COLORS.premiumShadow, 6, 16, 0.08, 3),
   },
   searchTitleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.md, gap: SPACING.md },
   searchTitleIcon: {
@@ -1461,7 +1453,7 @@ const baseStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  filterCountBadgeText: { color: COLORS.onBrand, fontSize: 11, fontWeight: '700' },
+  filterCountBadgeText: { color: COLORS.onPrimary, fontSize: 11, fontWeight: '700' },
   advancedFiltersWrap: { marginTop: SPACING.md, gap: SPACING.sm },
   advancedSectionLabel: { color: COLORS.onSurfaceMuted, fontSize: 12, fontWeight: '700' },
   filterLabel: { color: COLORS.onSurface, fontSize: 14, fontWeight: '700' },
@@ -1525,7 +1517,7 @@ const baseStyles = StyleSheet.create({
     justifyContent: 'center',
     gap: SPACING.sm,
   },
-  searchSubmitText: { color: COLORS.onBrand, fontSize: 13, fontWeight: '700' },
+  searchSubmitText: { color: COLORS.onPrimary, fontSize: 13, fontWeight: '700' },
   section: { marginTop: SPACING.xxl },
   sectionHeading: {
     paddingHorizontal: SPACING.lg,
@@ -1581,9 +1573,9 @@ const baseStyles = StyleSheet.create({
   },
   categoryIconWrapActive: { backgroundColor: COLORS.overlayWhite20 },
   categoryName: { color: COLORS.onSurface, fontSize: 14, fontWeight: '700' },
-  categoryNameActive: { color: COLORS.onBrand },
+  categoryNameActive: { color: COLORS.onPrimary },
   categoryCount: { color: COLORS.onSurfaceMuted, fontSize: 12, marginTop: SPACING.xs },
-  categoryCountActive: { color: COLORS.onBrandMuted },
+  categoryCountActive: { color: COLORS.onPrimary, opacity: 0.85 },
   neighborhoodChip: {
     minHeight: 38,
     borderRadius: RADIUS.full,
@@ -1596,7 +1588,7 @@ const baseStyles = StyleSheet.create({
   },
   neighborhoodChipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
   neighborhoodChipText: { color: COLORS.onSurface, fontSize: 13, fontWeight: '600' },
-  neighborhoodChipTextActive: { color: COLORS.onBrand },
+  neighborhoodChipTextActive: { color: COLORS.onPrimary },
   mutedNote: { paddingHorizontal: SPACING.lg, color: COLORS.onSurfaceMuted, fontSize: 13 },
   carouselContent: { paddingHorizontal: SPACING.lg, paddingBottom: SPACING.xs, gap: SPACING.md },
   resultHeading: {
@@ -1700,11 +1692,7 @@ const baseStyles = StyleSheet.create({
     borderRadius: RADIUS.xl,
     padding: SPACING.lg,
     backgroundColor: COLORS.surface,
-    shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.2,
-    shadowRadius: 24,
-    elevation: 8,
+    ...getShadowStyle(COLORS.shadow, 12, 24, 0.2, 8),
   },
   placeDialogHeader: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: SPACING.md },
   placeDialogCopy: { flex: 1, paddingRight: SPACING.md },

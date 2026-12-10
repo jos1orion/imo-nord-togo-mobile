@@ -3,7 +3,7 @@ import { TouchableOpacity, Text, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useThemeColors, useThemedStyles } from '../theme/useThemedStyles';
 import { type ThemePalette } from '../theme/colors';
-import { RADIUS } from '../theme/spacing';
+import { RADIUS, getShadowStyle } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import { safeImpactLight } from '../lib/expoHapticsSafe';
 import { useApp } from '../context/AppContext';
@@ -30,7 +30,7 @@ export const SmartGuideFloatingButton: React.FC<SmartGuideFloatingButtonProps> =
         styles.container,
         {
           backgroundColor: themeColors.primary,
-          shadowColor: themeColors.shadow,
+          ...getShadowStyle(themeColors.shadow, 4, 8, 0.2, 6),
         },
       ]}
       onPress={() => {
@@ -56,10 +56,6 @@ const baseStyles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 16,
     borderRadius: RADIUS.full,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 6,
     zIndex: 99,
   },
   iconWrap: {

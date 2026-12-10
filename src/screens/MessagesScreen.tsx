@@ -4,9 +4,9 @@ import {
   View,
   Text,
   FlatList,
+  RefreshControl,
   TouchableOpacity,
   StyleSheet,
-  InteractionManager,
   Linking,
 } from 'react-native';
 import { AppAlert as Alert } from '../components/ui/appAlertService';
@@ -22,7 +22,7 @@ import EmptyState from '../components/ui/EmptyState';
 import Skeleton from '../components/ui/Skeleton';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getContactEmail, getWhatsAppUrl } from '../constants/appConfig';
-import { RADIUS, SPACING } from '../theme/spacing';
+import { RADIUS, SPACING, getShadowStyle } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import { getChatKey } from '../lib/chatRouting';
 import { isPublicProperty } from '../utils/propertyVisibility';
@@ -32,7 +32,7 @@ type MessagesScreenNavigationProp = StackNavigationProp<RootStackParamList, 'Mes
 const MessagesScreen = () => {
   const styles = useThemedStyles(baseStyles);
   const themeColors = useThemeColors() as ThemePalette;
-  const { chats, currentUser, users, properties, t, language, hydrated } = useApp();
+  const { chats, currentUser, users, properties, t, language, hydrated, syncLoading, retrySync } = useApp();
   const navigation = useNavigation<MessagesScreenNavigationProp>();
   const insets = useSafeAreaInsets();
   const canContactSupport = currentUser?.role === 'AGENT';
@@ -96,12 +96,16 @@ const MessagesScreen = () => {
       Alert.alert(t('messages_conversation_title'), t('messages_conversation_unavailable'));
       return;
     }
-    InteractionManager.runAfterInteractions(() => {
-      navigation.navigate('Chat', {
-        chatId: chat.id,
-        otherUserId,
-        propertyId: chat.propertyId,
-      });
+    const linkedProperty = chat.propertyId
+      ? properties.find(property => property.id === chat.propertyId)
+      : undefined;
+    const otherUser = users.find(u => u.id === otherUserId);
+    const otherUserName = otherUser?.name || linkedProperty?.contactName?.trim();
+    navigation.navigate('Chat', {
+      chatId: chat.id,
+      otherUserId,
+      otherUserName,
+      propertyId: chat.propertyId,
     });
   };
 
@@ -117,13 +121,11 @@ const MessagesScreen = () => {
       || users.find(user => user.id === otherUserId)?.name
       || t('messages_agent_fallback');
     setComposeVisible(false);
-    InteractionManager.runAfterInteractions(() => {
-      navigation.navigate('Chat', {
-        chatId: getChatKey([currentUser.id, otherUserId], property.id),
-        otherUserId,
-        otherUserName: recipientName,
-        propertyId: property.id,
-      });
+    navigation.navigate('Chat', {
+      chatId: getChatKey([currentUser.id, otherUserId], property.id),
+      otherUserId,
+      otherUserName: recipientName,
+      propertyId: property.id,
     });
   };
 
@@ -146,6 +148,12 @@ const MessagesScreen = () => {
   const renderChatItem = ({ item }: { item: typeof userChats[0] }) => {
     const otherUserId = item.participants.find(id => id !== currentUser?.id);
     const otherUser = users.find(u => u.id === otherUserId);
+    const linkedProperty = item.propertyId
+      ? properties.find(property => property.id === item.propertyId)
+      : undefined;
+    const displayName = otherUser?.name
+      || linkedProperty?.contactName?.trim()
+      || t('messages_user_fallback');
     const unreadCount = currentUser ? item.unreadCount[currentUser.id] ?? 0 : 0;
 
     return (
@@ -161,9 +169,14 @@ const MessagesScreen = () => {
             <Ionicons name="person" size={19} color={themeColors.primary} />
           </View>
           <View style={styles.chatInfo}>
-            <Text style={[styles.userName, unreadCount > 0 && styles.userNameUnread]}>
-              {otherUser?.name || t('messages_user_fallback')}
+            <Text style={[styles.userName, unreadCount > 0 && styles.userNameUnread]} numberOfLines={1}>
+              {displayName}
             </Text>
+            {linkedProperty ? (
+              <Text style={styles.chatPropertyLabel} numberOfLines={1}>
+                {linkedProperty.title}
+              </Text>
+            ) : null}
             <Text style={[styles.lastMessage, unreadCount > 0 && styles.lastMessageUnread]} numberOfLines={1}>
               {item.lastMessage?.content || t('messages_new_conversation')}
             </Text>
@@ -205,7 +218,7 @@ const MessagesScreen = () => {
             accessibilityRole="button"
             onPress={openComposer}
           >
-            <Ionicons name="create-outline" size={17} color={themeColors.white} />
+            <Ionicons name="create-outline" size={17} color={themeColors.onPrimary} />
             <Text style={styles.composeButtonText}>{t('messages_compose')}</Text>
           </TouchableOpacity>
         </View>
@@ -244,13 +257,13 @@ const MessagesScreen = () => {
           onPress={() => navigation.navigate('AgentSupportChat')}
         >
           <View style={styles.supportChatIcon}>
-            <Ionicons name="chatbubble-ellipses" size={20} color={themeColors.white} />
+            <Ionicons name="chatbubble-ellipses" size={20} color={themeColors.onPrimary} />
           </View>
           <View style={styles.supportChatCopy}>
             <Text style={styles.supportChatTitle}>{t('support_agent_start_chat')}</Text>
             <Text style={styles.supportChatDescription}>{t('support_agent_chat_description')}</Text>
           </View>
-          <Ionicons name="chevron-forward" size={19} color={themeColors.white} />
+          <Ionicons name="chevron-forward" size={19} color={themeColors.onPrimary} />
         </TouchableOpacity>
 
       {(contactEmail || whatsappUrl) && (
@@ -306,11 +319,21 @@ const MessagesScreen = () => {
 
       <View style={[styles.conversationsHeading, styles.conversationsTitle]}>
         <Text style={styles.sectionTitle}>{t('support_conversations')}</Text>
-        {userChats.length > 0 && (
-          <View style={styles.conversationCount}>
-            <Text style={styles.conversationCountText}>{userChats.length}</Text>
-          </View>
-        )}
+        <View style={styles.conversationsActions}>
+          {userChats.length > 0 && (
+            <View style={styles.conversationCount}>
+              <Text style={styles.conversationCountText}>{userChats.length}</Text>
+            </View>
+          )}
+          <TouchableOpacity
+            style={styles.composeButton}
+            accessibilityRole="button"
+            onPress={openComposer}
+          >
+            <Ionicons name="create-outline" size={17} color={themeColors.onPrimary} />
+            <Text style={styles.composeButtonText}>{t('messages_compose')}</Text>
+          </TouchableOpacity>
+        </View>
       </View>
       {faqSection}
     </View>
@@ -324,6 +347,14 @@ const MessagesScreen = () => {
         )}
         renderItem={renderChatItem}
         keyExtractor={item => item.id}
+        refreshControl={
+          <RefreshControl
+            refreshing={syncLoading}
+            onRefresh={() => void retrySync()}
+            tintColor={themeColors.primary}
+            colors={[themeColors.primary]}
+          />
+        }
         ListHeaderComponent={canContactSupport ? supportHeader : inboxHeader}
         ListEmptyComponent={
           !hydrated ? (
@@ -559,12 +590,13 @@ const baseStyles = StyleSheet.create({
     flex: 1,
   },
   supportChatTitle: {
-    color: COLORS.white,
+    color: COLORS.onPrimary,
     fontSize: 14,
     fontWeight: '800',
   },
   supportChatDescription: {
-    color: COLORS.overlayWhite90,
+    color: COLORS.onPrimary,
+    opacity: 0.85,
     fontSize: 12,
     lineHeight: 17,
     marginTop: 3,
@@ -632,11 +664,7 @@ const baseStyles = StyleSheet.create({
     padding: 14,
     marginBottom: 11,
     minHeight: 94,
-    shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    elevation: 2,
+    ...getShadowStyle(COLORS.shadow, 5, 12, 0.06, 2),
   },
   contactIcon: {
     width: 48,
@@ -709,7 +737,7 @@ const baseStyles = StyleSheet.create({
     backgroundColor: COLORS.primary,
   },
   composeButtonText: {
-    color: COLORS.white,
+    color: COLORS.onPrimary,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -817,9 +845,7 @@ const baseStyles = StyleSheet.create({
     padding: 14,
     elevation: 1,
     shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.05,
-    shadowRadius: 9,
+    ...getShadowStyle(COLORS.shadow, 3, 9, 0.05, 2),
     borderWidth: 1,
     borderColor: COLORS.border,
   },
@@ -848,6 +874,12 @@ const baseStyles = StyleSheet.create({
   userNameUnread: {
     fontWeight: '800',
   },
+  chatPropertyLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.primary,
+    marginTop: 2,
+  },
   lastMessage: {
     fontSize: 12,
     color: COLORS.onSurfaceMuted,
@@ -874,7 +906,7 @@ const baseStyles = StyleSheet.create({
     marginTop: 5,
   },
   unreadText: {
-    color: 'white',
+    color: COLORS.onPrimary,
     fontSize: 12,
     fontWeight: 'bold',
   },
@@ -899,7 +931,7 @@ const baseStyles = StyleSheet.create({
     borderRadius: 999,
   },
   loginCtaText: {
-    color: COLORS.white,
+    color: COLORS.onPrimary,
     fontWeight: '700',
   },
 });

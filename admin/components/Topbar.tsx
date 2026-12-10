@@ -51,7 +51,14 @@ export default function Topbar() {
           type="button"
           className="ghost-button topbar-logout"
           onClick={async () => {
-            document.cookie = 'render_admin_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0;';
+            try {
+              await fetch('/api/auth/master-session', {
+                method: 'DELETE',
+                credentials: 'same-origin',
+              });
+            } catch {
+              // Ignore network errors during logout
+            }
             await supabase.auth.signOut();
             window.location.href = '/login';
           }}

@@ -1,4 +1,10 @@
 import { NextResponse } from 'next/server';
+import {
+  createMasterSessionToken,
+  MASTER_SESSION_COOKIE_NAME,
+  MASTER_SESSION_MAX_AGE_SECONDS,
+  verifyMasterPasswordInput,
+} from '../../../../lib/masterSession';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,26 +65,34 @@ export async function POST(request: Request) {
     );
   }
 
-  // ── 3. Comparer les mots de passe ──
-  if (!inputPassword || inputPassword !== masterPassword) {
+  // ── 3. Comparer les mots de passe (temps constant) ──
+  if (!verifyMasterPasswordInput(inputPassword, masterPassword)) {
     return redirectError(
       'password',
       'Mot de passe incorrect. Vérifiez la variable ADMIN_PASSWORD sur Render.'
     );
   }
 
-  // ── 4. Authentification réussie : poser le cookie de session ──
+  // ── 4. Authentification réussie : poser le cookie HttpOnly signé ──
+  const sessionToken = await createMasterSessionToken();
+  if (!sessionToken) {
+    return redirectError(
+      'missing',
+      "La variable ADMIN_PASSWORD n'est pas configurée dans l'onglet Environment sur Render."
+    );
+  }
+
   const dashboardUrl = new URL('/', baseOrigin);
   const response = isFormPost
     ? NextResponse.redirect(dashboardUrl, 303)
     : NextResponse.json({ success: true });
 
-  response.cookies.set('render_admin_session', 'true', {
+  response.cookies.set(MASTER_SESSION_COOKIE_NAME, sessionToken, {
     path: '/',
-    httpOnly: false,   // Lisible par le middleware et AuthGate côté client
+    httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
-    maxAge: 60 * 60 * 24 * 7, // 7 jours
+    maxAge: MASTER_SESSION_MAX_AGE_SECONDS,
   });
 
   return response;

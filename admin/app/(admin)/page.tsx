@@ -201,6 +201,27 @@ export default function DashboardPage() {
         </div>
       ) : null}
 
+      {!loading && !loadError && profile?.role === 'ADMIN' ? (
+        <div className="dashboard-quick-bar" aria-label="Accès rapides">
+          <button type="button" className="dashboard-quick-pill" onClick={() => router.push('/properties?tab=pending')}>
+            <span>Validation biens</span>
+            <strong>{stats.pending}</strong>
+          </button>
+          <button type="button" className="dashboard-quick-pill" onClick={() => router.push('/agents')}>
+            <span>Agents en attente</span>
+            <strong>{pendingAgents}</strong>
+          </button>
+          <button type="button" className="dashboard-quick-pill" onClick={() => router.push('/reports')}>
+            <span>Signalements</span>
+            <strong>{reportsOpen}</strong>
+          </button>
+          <button type="button" className="dashboard-quick-pill" onClick={() => router.push('/messages')}>
+            <span>Messagerie</span>
+            <strong>→</strong>
+          </button>
+        </div>
+      ) : null}
+
       {!loading && !loadError && profile?.role === 'ACCOUNTANT' ? (
         <>
           <div className="dashboard-section-heading">
@@ -249,6 +270,18 @@ export default function DashboardPage() {
                 <h3>Publications</h3>
                 <p>Répartition des annonces</p>
               </div>
+            </div>
+            <div className="dashboard-ratio-bar" aria-hidden="true">
+              {(() => {
+                const total = Math.max(1, stats.active + stats.pending + stats.occupied + stats.expired);
+                return (
+                  <>
+                    <span className="dashboard-ratio-segment is-active" style={{ width: `${(stats.active / total) * 100}%` }} />
+                    <span className="dashboard-ratio-segment is-pending" style={{ width: `${(stats.pending / total) * 100}%` }} />
+                    <span className="dashboard-ratio-segment is-occupied" style={{ width: `${(stats.occupied / total) * 100}%` }} />
+                  </>
+                );
+              })()}
             </div>
             <div className="stat-lines">
               <div><span>Actives</span><strong>{stats.active}</strong></div>

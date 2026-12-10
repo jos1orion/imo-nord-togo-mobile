@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { isStaffRole } from './rbac';
 import { fetchStaffProfileAccess } from './profileAccess';
+import { MASTER_SESSION_COOKIE_NAME, verifyMasterSessionToken } from './masterSession';
 
 const PUBLIC_PATHS = [
   '/login',
@@ -43,8 +44,9 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.next({ request });
   }
 
-  // Si l'administrateur a déverrouillé via le mot de passe Render
-  const isMasterAdmin = request.cookies.get('render_admin_session')?.value === 'true';
+  // Si l'administrateur a déverrouillé via le mot de passe Render (cookie HttpOnly signé)
+  const masterToken = request.cookies.get(MASTER_SESSION_COOKIE_NAME)?.value;
+  const isMasterAdmin = await verifyMasterSessionToken(masterToken);
   if (isMasterAdmin) {
     if (path === '/login') {
       const hasError = request.nextUrl.searchParams.has('error');

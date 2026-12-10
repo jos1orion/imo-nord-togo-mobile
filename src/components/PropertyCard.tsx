@@ -22,7 +22,7 @@ import { Property, PROPERTY_TYPE_COLORS } from '../types';
 import { useApp } from '../context/AppContext';
 import { useThemeColors, useThemedStyles } from '../theme/useThemedStyles';
 import { COLORS, type ThemePalette } from '../theme/colors';
-import { RADIUS, SPACING } from '../theme/spacing';
+import { RADIUS, SPACING, getShadowStyle } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import LazyImage from './LazyImage';
 import Badge from './ui/Badge';
@@ -283,7 +283,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
             </TouchableOpacity>
           ))}
         </ScrollView>
-        <View style={[styles.topLeftBadges, isNarrowCard && styles.topLeftBadgesNarrow]} pointerEvents="none">
+        <View style={[styles.topLeftBadges, isNarrowCard && styles.topLeftBadgesNarrow]}>
           <View
             style={[
               styles.typeBadge,
@@ -308,7 +308,6 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
               isNarrowCard && styles.statusBadgeRowNarrow,
               displayImages.length > 1 && styles.statusBadgeRowWithDots,
             ]}
-            pointerEvents="none"
           >
             <View style={[styles.statusBadge, styles.statusBadgeNew, isNarrowCard && styles.statusBadgeCompact]}>
               <Text style={[styles.statusBadgeText, isNarrowCard && styles.statusBadgeTextCompact]} numberOfLines={1}>
@@ -359,7 +358,6 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
                 isNarrowCard ? styles.imageDotsNarrow : styles.imageDotsWithCounter,
                 isNarrowCard && displayImages.length > 6 && styles.imageDotsDense,
               ]}
-              pointerEvents="none"
               testID="property-card-image-dots"
             >
               {displayImages.map((_, index) => (
@@ -377,7 +375,6 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
             </View>
             <View
               style={styles.imageCounter}
-              pointerEvents="none"
               accessible
               accessibilityRole="text"
               testID="property-card-image-counter"
@@ -432,7 +429,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
           <Ionicons name="location" size={13} color={themeColors.onSurfaceSoft} />
           <Text style={styles.location} numberOfLines={1}>{locationLabel}</Text>
         </View>
-        {neighborhoodLabel && !isNarrowCard && (
+        {Boolean(neighborhoodLabel) && !isNarrowCard && (
           <View style={styles.neighborhoodBadge}>
             <Ionicons name="navigate" size={12} color={themeColors.primary} />
             <Text style={styles.neighborhoodBadgeText} numberOfLines={1}>{neighborhoodLabel}</Text>
@@ -523,11 +520,7 @@ const baseStyles = StyleSheet.create({
     paddingVertical: 5,
     borderWidth: 1,
     borderColor: COLORS.premiumBorder,
-    shadowColor: COLORS.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 4,
+    ...getShadowStyle(COLORS.black, 2, 4, 0.2, 4),
   },
   premiumFeaturedBadge: {
     backgroundColor: COLORS.premiumGoldLight,
@@ -543,6 +536,7 @@ const baseStyles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     overflow: 'hidden',
+    pointerEvents: 'none',
   },
   topLeftBadgesNarrow: {
     top: 8,
@@ -567,11 +561,7 @@ const baseStyles = StyleSheet.create({
     marginVertical: 9,
     borderWidth: 1,
     borderColor: COLORS.border,
-    shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.07,
-    shadowRadius: 12,
-    elevation: 3,
+    ...getShadowStyle(COLORS.shadow, 4, 12, 0.07, 3),
     overflow: 'hidden',
   },
   compactCard: {
@@ -608,6 +598,7 @@ const baseStyles = StyleSheet.create({
     alignItems: 'center',
     overflow: 'hidden',
     gap: 5,
+    pointerEvents: 'none',
   },
   imageDotsWithCounter: {
     paddingHorizontal: 56,
@@ -651,6 +642,7 @@ const baseStyles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: 12,
     backgroundColor: COLORS.scrimStrong,
+    pointerEvents: 'none',
   },
   imageCounterText: {
     color: COLORS.white,
@@ -708,6 +700,7 @@ const baseStyles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
+    pointerEvents: 'none',
   },
   statusBadgeRowNarrow: {
     left: 8,
@@ -790,11 +783,7 @@ const baseStyles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
-    shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.18,
-    shadowRadius: 4,
-    elevation: 6,
+    ...getShadowStyle(COLORS.shadow, 2, 4, 0.18, 6),
   },
   favoriteButtonNarrow: {
     top: 8,
@@ -895,6 +884,7 @@ const baseStyles = StyleSheet.create({
   metaRowNarrow: {
     flexWrap: 'wrap',
     gap: 6,
+    pointerEvents: 'none',
   },
   metaTag: {
     flexDirection: 'row',
@@ -978,7 +968,7 @@ const baseStyles = StyleSheet.create({
   detailsButtonText: {
     fontSize: 12,
     fontWeight: '700',
-    color: COLORS.white,
+    color: COLORS.onPrimary,
   },
 });
 

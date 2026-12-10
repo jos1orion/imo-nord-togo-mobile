@@ -87,8 +87,8 @@ const AdminNavigation: React.FC<AdminNavigationProps> = ({
     >
       <Ionicons
         name={tab.icon as React.ComponentProps<typeof Ionicons>['name']}
-        size={compact ? 18 : 13}
-        color={activeTab === tab.id ? theme.headerText : theme.textMuted}
+        size={compact ? 18 : 14}
+        color={activeTab === tab.id ? (compact ? theme.onAccent : theme.onAccent) : theme.textMuted}
       />
       <Text
         numberOfLines={1}

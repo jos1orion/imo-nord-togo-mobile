@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   TextInput,
@@ -20,6 +21,7 @@ import { useThemeColors, useThemedStyles } from '../theme/useThemedStyles';
 import { RootStackParamList } from '../../App';
 import COLORS from '../theme/colors';
 import { safeImpactLight } from '../lib/expoHapticsSafe';
+import { logger } from '../lib/logger';
 import { typography } from '../theme/typography';
 import { RADIUS, SPACING } from '../theme/spacing';
 
@@ -29,19 +31,21 @@ type ChatScreenNavigationProp = StackNavigationProp<RootStackParamList, 'Chat'>;
 const ChatScreen = () => {
   const styles = useThemedStyles(baseStyles);
   const themeColors = useThemeColors();
-  const { chats, getChatMessages, sendMessage, markMessagesAsRead, users, currentUser, t } = useApp();
+  const { chats, properties, getChatMessages, sendMessage, markMessagesAsRead, users, currentUser, t } = useApp();
   const route = useRoute<ChatScreenRouteProp>();
   const navigation = useNavigation<ChatScreenNavigationProp>();
   const { chatId, otherUserId, otherUserName: routeOtherUserName, propertyId: routePropertyId } = route.params;
 
   const [messageText, setMessageText] = useState('');
+  const [sending, setSending] = useState(false);
   const [activeChatId, setActiveChatId] = useState(chatId);
   const flatListRef = useRef<FlatList>(null);
 
   const messages = getChatMessages(activeChatId);
   const propertyId = chats.find(chat => chat.id === activeChatId)?.propertyId ?? routePropertyId;
+  const linkedProperty = propertyId ? properties.find(p => p.id === propertyId) : undefined;
   const otherUser = users.find(u => u.id === otherUserId);
-  const otherUserName = otherUser?.name || routeOtherUserName || (otherUserId === 'support' ? 'Support' : 'Utilisateur');
+  const otherUserName = otherUser?.name || routeOtherUserName || linkedProperty?.contactName?.trim() || (otherUserId === 'support' ? 'Support' : 'Utilisateur');
 
   useEffect(() => {
     setActiveChatId(chatId);
@@ -50,10 +54,10 @@ const ChatScreen = () => {
   useEffect(() => {
     if (currentUser) {
       void markMessagesAsRead(activeChatId, currentUser.id).catch(error => {
-        Alert.alert(t('error'), error instanceof Error ? error.message : t('error'));
+        logger.warn('Unable to mark messages as read.', error);
       });
     }
-  }, [activeChatId, currentUser, markMessagesAsRead, t]);
+  }, [activeChatId, currentUser, markMessagesAsRead]);
 
   useEffect(() => {
     // Scroll to bottom when new messages arrive
@@ -65,17 +69,21 @@ const ChatScreen = () => {
   }, [messages]);
 
   const handleSendMessage = async () => {
-    if (!currentUser) {
+    if (!currentUser || sending) {
       return;
     }
-    if (messageText.trim()) {
+    const trimmed = messageText.trim();
+    if (trimmed) {
+      setSending(true);
       try {
-        const result = await sendMessage(otherUserId, messageText.trim(), propertyId);
+        const result = await sendMessage(otherUserId, trimmed, propertyId);
         setActiveChatId(result.chatId);
         setMessageText('');
         void safeImpactLight();
       } catch (error) {
         Alert.alert(t('error'), error instanceof Error ? error.message : t('error'));
+      } finally {
+        setSending(false);
       }
     }
   };
@@ -99,15 +107,20 @@ const ChatScreen = () => {
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 80 : 0}
       >
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => navigation.goBack()}>
+          <TouchableOpacity onPress={() => navigation.goBack()} accessibilityRole="button" accessibilityLabel={t('back')}>
             <Ionicons name="arrow-back" size={22} color={themeColors.primary} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>{otherUserName}</Text>
+          <View style={styles.headerCopy}>
+            <Text style={styles.headerTitle} numberOfLines={1}>{otherUserName}</Text>
+            {linkedProperty ? (
+              <Text style={styles.headerProperty} numberOfLines={1}>{linkedProperty.title}</Text>
+            ) : null}
+          </View>
           <View style={{ width: 24 }} />
         </View>
 
@@ -132,16 +145,27 @@ const ChatScreen = () => {
             onChangeText={setMessageText}
             placeholder={currentUser ? t('typeMessage') : t('chat_placeholder_login')}
             placeholderTextColor={themeColors.onSurfaceMuted}
-            multiline
-            editable={!!currentUser}
+            multiline={Platform.OS !== 'web'}
+            returnKeyType="send"
+            onSubmitEditing={Platform.OS === 'web' ? () => void handleSendMessage() : undefined}
+            editable={!!currentUser && !sending}
             maxLength={500}
           />
           <TouchableOpacity
-            style={[styles.sendButton, !messageText.trim() && styles.sendButtonDisabled]}
-            onPress={handleSendMessage}
-            disabled={!messageText.trim() || !currentUser}
+            style={[styles.sendButton, (!messageText.trim() || !currentUser || sending) && styles.sendButtonDisabled]}
+            onPress={() => void handleSendMessage()}
+            disabled={!messageText.trim() || !currentUser || sending}
+            accessibilityRole="button"
           >
-            <Ionicons name="send" size={18} color={themeColors.white} />
+            {sending ? (
+              <ActivityIndicator size="small" color={themeColors.onPrimary} />
+            ) : (
+              <Ionicons
+                name="send"
+                size={18}
+                color={messageText.trim() && currentUser ? themeColors.onPrimary : themeColors.onSurfaceSoft}
+              />
+            )}
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -167,9 +191,20 @@ const baseStyles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
+  headerCopy: {
+    flex: 1,
+    alignItems: 'center',
+    paddingHorizontal: SPACING.sm,
+  },
   headerTitle: {
     ...typography.title,
     color: COLORS.onSurface,
+  },
+  headerProperty: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.primary,
+    marginTop: 2,
   },
   messagesList: {
     flex: 1,
@@ -198,7 +233,7 @@ const baseStyles = StyleSheet.create({
     lineHeight: 20,
   },
   ownMessageText: {
-    color: 'white',
+    color: COLORS.onPrimary,
   },
   otherMessageText: {
     color: COLORS.onSurface,
@@ -208,7 +243,8 @@ const baseStyles = StyleSheet.create({
     marginTop: 5,
   },
   ownTimestamp: {
-    color: COLORS.overlayWhite70,
+    color: COLORS.onPrimary,
+    opacity: 0.78,
     textAlign: 'right',
   },
   otherTimestamp: {

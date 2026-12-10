@@ -12,7 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
-import { RADIUS, SPACING } from '../theme/spacing';
+import { RADIUS, SPACING, getShadowStyle } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import { useThemeColors } from '../theme/useThemedStyles';
 import { type ThemePalette } from '../theme/colors';
@@ -135,8 +135,7 @@ export const SmartPublishAssistant: React.FC<SmartPublishAssistantProps> = ({
   return (
     <>
       <View
-        pointerEvents="box-none"
-        style={StyleSheet.absoluteFill}
+        style={[StyleSheet.absoluteFill, styles.overlayBoxNone]}
         onLayout={() => updatePosition(positionRef.current)}
       >
         <View
@@ -147,7 +146,7 @@ export const SmartPublishAssistant: React.FC<SmartPublishAssistantProps> = ({
               left: position.x,
               top: position.y,
               backgroundColor: colors.primary,
-              shadowColor: colors.shadow,
+              ...getShadowStyle(colors.shadow, 4, 9, 0.22, 12),
             },
           ]}
           accessible
@@ -249,20 +248,17 @@ export const SmartPublishAssistant: React.FC<SmartPublishAssistantProps> = ({
 };
 
 const styles = StyleSheet.create({
+  overlayBoxNone: { pointerEvents: 'box-none' },
   launcher: {
     position: 'absolute',
     width: LAUNCHER_WIDTH,
     height: LAUNCHER_HEIGHT,
     zIndex: 20,
-    elevation: 12,
     borderRadius: RADIUS.full,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: SPACING.sm,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
-    shadowRadius: 9,
   },
   launcherText: { ...typography.body, fontSize: 13, fontWeight: '700' },
   issueDot: { position: 'absolute', top: 2, right: 3, width: 10, height: 10, borderRadius: 5 },
