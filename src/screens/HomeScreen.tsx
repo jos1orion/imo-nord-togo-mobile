@@ -38,7 +38,6 @@ import { RADIUS, SPACING } from '../theme/spacing';
 import { typography } from '../theme/typography';
 import heroImage from '../../assets/branding/maison-ocre.jpg';
 import { canAgentPublishFromApk } from '../lib/publishing';
-import { generateRecommendations, type RecommendationContext } from '../lib/recommendationEngine';
 import {
   applyIntentToFilters,
   getContextualSuggestions,
@@ -110,8 +109,9 @@ const HomeScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const contentWidth = Math.min(width, 1040);
-  const numColumns = getNumColumns(contentWidth);
-  const gridCardWidth = getGridCardWidth(contentWidth, numColumns, SPACING.md, SPACING.md);
+  const numColumns = contentWidth < 720 ? 2 : getNumColumns(contentWidth);
+  const gridCardWidth = getGridCardWidth(contentWidth, numColumns, SPACING.lg, SPACING.md);
+  const carouselCardWidth = Math.min(Math.round(contentWidth * 0.62), 240);
   const listRef = useRef<FlatList<Property>>(null);
   const searchSectionOffset = useRef(0);
   const {
@@ -153,6 +153,8 @@ const HomeScreen: React.FC = () => {
   const [placeQuery, setPlaceQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('recent');
   const [visibleCount, setVisibleCount] = useState(8);
+  const [showSearchPanel, setShowSearchPanel] = useState(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
   const publicProperties = useMemo(
     () => properties.filter(isPublicProperty),
@@ -188,29 +190,6 @@ const HomeScreen: React.FC = () => {
     .map(id => publicProperties.find(property => property.id === id))
     .filter((property): property is Property => Boolean(property))
     .slice(0, 8), [publicProperties, recentViewedIds]);
-  const favoriteProperties = useMemo(() => publicProperties
-    .filter(property => favorites.includes(property.id))
-    .slice(0, 8), [favorites, publicProperties]);
-
-  // ── Recommendation Engine Integration ──
-  const recommendationContext: RecommendationContext = useMemo(() => ({
-    userId: currentUser?.id ?? null,
-    favorites,
-    recentViewedIds,
-    searchHistory,
-    properties: publicProperties,
-    filters,
-    currentCity: selectedCity,
-    preferredType: recentViewedProperties[0]?.type ?? favoriteProperties[0]?.type,
-  }), [currentUser?.id, favorites, recentViewedIds, searchHistory, publicProperties, filters, selectedCity, recentViewedProperties, favoriteProperties]);
-
-  const recommendedProperties = useMemo(() => {
-    const result = generateRecommendations(recommendationContext, {
-      limit: 8,
-      strategy: 'mixed',
-    });
-    return result.recommendedProperties;
-  }, [recommendationContext]);
 
   const newMatches = useMemo(() => {
     const matchedIds = new Set(
@@ -484,11 +463,18 @@ const HomeScreen: React.FC = () => {
   const filteredPlaceOptions = placeOptions.filter(place =>
     place.toLowerCase().includes(placeQuery.trim().toLowerCase())
   );
+  const activeAdvancedFilterCount = [
+    filters.minPrice,
+    filters.maxPrice,
+    filters.minBedrooms,
+    filters.minBathrooms,
+    filters.minArea,
+    filters.maxArea,
+  ].filter(value => typeof value === 'number').length;
+
   const hasActiveFilters = Boolean(
     searchQuery || selectedCity || selectedNeighborhood || filterType !== 'ALL'
-    || filters.minPrice !== null || filters.maxPrice !== null
-    || filters.minBedrooms !== null || filters.minBathrooms !== null
-    || filters.minArea !== null || typeof filters.maxArea === 'number'
+    || activeAdvancedFilterCount > 0
   );
   const searchSuggestions = activeSearchCriteria?.isInterpreted
     ? getContextualSuggestions(searchQuery, {
@@ -572,6 +558,7 @@ const HomeScreen: React.FC = () => {
             <PropertyCard
               property={item}
               compact
+              cardWidth={carouselCardWidth}
               isFeatured={isFeaturedProperty(item)}
               onPress={() => openProperty(item)}
             />
@@ -621,12 +608,50 @@ const HomeScreen: React.FC = () => {
         </ImageBackground>
       </Animated.View>
 
-      <Animated.View
-        entering={FadeInDown.delay(80).duration(450)}
-        style={styles.searchCard}
+      <View
+        style={styles.searchToggleWrap}
         onLayout={event => {
           searchSectionOffset.current = event.nativeEvent.layout.y;
         }}
+      >
+        <TouchableOpacity
+          style={styles.searchToggleButton}
+          onPress={() => setShowSearchPanel(prev => !prev)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showSearchPanel }}
+        >
+          <View style={styles.searchToggleLeft}>
+            <View style={styles.searchTitleIcon}>
+              <Ionicons name="search" size={18} color={colors.primary} />
+            </View>
+            <View style={styles.searchTitleCopy}>
+              <Text style={styles.searchTitle}>{t('home_search_card_title')}</Text>
+              <Text style={styles.searchSubtitle} numberOfLines={1}>
+                {searchQuery.trim() ? searchQuery.trim() : t('home_search_placeholder')}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.searchToggleRight}>
+            {hasActiveFilters ? (
+              <View style={styles.filterCountBadge}>
+                <Text style={styles.filterCountBadgeText}>
+                  {activeAdvancedFilterCount + (searchQuery.trim() ? 1 : 0) + (selectedCity ? 1 : 0) + (selectedNeighborhood ? 1 : 0) + (filterType !== 'ALL' ? 1 : 0)}
+                </Text>
+              </View>
+            ) : null}
+            <Ionicons
+              name={showSearchPanel ? 'chevron-up' : 'chevron-down'}
+              size={18}
+              color={colors.onSurfaceMuted}
+            />
+          </View>
+        </TouchableOpacity>
+      </View>
+
+      {showSearchPanel ? (
+      <Animated.View
+        entering={FadeInDown.duration(260)}
+        style={styles.searchCard}
       >
         <View style={styles.searchTitleRow}>
           <View style={styles.searchTitleIcon}>
@@ -762,53 +787,77 @@ const HomeScreen: React.FC = () => {
 
         <View style={styles.filterDivider} />
         <View style={styles.budgetHeader}>
-          <View style={styles.budgetLabelRow}>
-            <Ionicons name="wallet-outline" size={16} color={colors.primary} />
-            <Text style={styles.filterLabel}>{t('home_filter_price')}</Text>
-          </View>
+          <TouchableOpacity
+            style={styles.advancedToggleButton}
+            onPress={() => setShowAdvancedFilters(prev => !prev)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showAdvancedFilters }}
+          >
+            <Ionicons name="options-outline" size={16} color={colors.primary} />
+            <Text style={styles.filterLabel}>{t('home_filter_more')}</Text>
+            {activeAdvancedFilterCount > 0 ? (
+              <View style={styles.filterCountBadge}>
+                <Text style={styles.filterCountBadgeText}>{activeAdvancedFilterCount}</Text>
+              </View>
+            ) : null}
+            <Ionicons
+              name={showAdvancedFilters ? 'chevron-up' : 'chevron-down'}
+              size={15}
+              color={colors.onSurfaceMuted}
+            />
+          </TouchableOpacity>
           {hasActiveFilters ? (
             <TouchableOpacity onPress={resetAllFilters} accessibilityRole="button">
               <Text style={styles.resetText}>{t('home_reset_short')}</Text>
             </TouchableOpacity>
           ) : null}
         </View>
-        <View style={styles.budgetRow}>
-          <View style={styles.budgetInputWrap}>
-            <Text style={styles.budgetHint}>{t('filter_price_min')}</Text>
-            <TextInput
-              value={filters.minPrice?.toString() ?? ''}
-              onChangeText={text => updatePrice('minPrice', text)}
-              placeholder="0"
-              placeholderTextColor={colors.onSurfaceSoft}
-              keyboardType="number-pad"
-              style={styles.budgetInput}
-              accessibilityLabel={t('filter_price_min')}
-            />
-            <Text style={styles.currencySuffix}>FCFA</Text>
+        {showAdvancedFilters ? (
+          <View style={styles.advancedFiltersWrap}>
+            <Text style={styles.advancedSectionLabel}>{t('home_filter_price')}</Text>
+            <View style={styles.budgetRow}>
+              <View style={styles.budgetInputWrap}>
+                <Text style={styles.budgetHint}>{t('filter_price_min')}</Text>
+                <View style={styles.budgetInputRow}>
+                  <TextInput
+                    value={filters.minPrice?.toString() ?? ''}
+                    onChangeText={text => updatePrice('minPrice', text)}
+                    placeholder="0"
+                    placeholderTextColor={colors.onSurfaceSoft}
+                    keyboardType="number-pad"
+                    style={styles.budgetInput}
+                    accessibilityLabel={t('filter_price_min')}
+                  />
+                  <Text style={styles.currencySuffix}>FCFA</Text>
+                </View>
+              </View>
+              <View style={styles.budgetRangeDash} />
+              <View style={styles.budgetInputWrap}>
+                <Text style={styles.budgetHint}>{t('filter_price_max')}</Text>
+                <View style={styles.budgetInputRow}>
+                  <TextInput
+                    value={filters.maxPrice?.toString() ?? ''}
+                    onChangeText={text => updatePrice('maxPrice', text)}
+                    placeholder="—"
+                    placeholderTextColor={colors.onSurfaceSoft}
+                    keyboardType="number-pad"
+                    style={styles.budgetInput}
+                    accessibilityLabel={t('filter_price_max')}
+                  />
+                  <Text style={styles.currencySuffix}>FCFA</Text>
+                </View>
+              </View>
+            </View>
+            <View style={styles.minimumFiltersRow}>
+              {renderMinimumFilter('minBedrooms', t('filter_bedrooms_min'))}
+              {renderMinimumFilter('minBathrooms', t('filter_bathrooms_min'))}
+            </View>
+            <View style={styles.minimumFiltersRow}>
+              {renderAreaFilter('minArea', t('filter_area_min'))}
+              {renderAreaFilter('maxArea', t('filter_area_max'))}
+            </View>
           </View>
-          <View style={styles.budgetRangeDash} />
-          <View style={styles.budgetInputWrap}>
-            <Text style={styles.budgetHint}>{t('filter_price_max')}</Text>
-            <TextInput
-              value={filters.maxPrice?.toString() ?? ''}
-              onChangeText={text => updatePrice('maxPrice', text)}
-              placeholder="—"
-              placeholderTextColor={colors.onSurfaceSoft}
-              keyboardType="number-pad"
-              style={styles.budgetInput}
-              accessibilityLabel={t('filter_price_max')}
-            />
-            <Text style={styles.currencySuffix}>FCFA</Text>
-          </View>
-        </View>
-        <View style={styles.minimumFiltersRow}>
-          {renderMinimumFilter('minBedrooms', t('filter_bedrooms_min'))}
-          {renderMinimumFilter('minBathrooms', t('filter_bathrooms_min'))}
-        </View>
-        <View style={styles.minimumFiltersRow}>
-          {renderAreaFilter('minArea', t('filter_area_min'))}
-          {renderAreaFilter('maxArea', t('filter_area_max'))}
-        </View>
+        ) : null}
         <View style={styles.searchActions}>
           <TouchableOpacity style={styles.saveSearchButton} onPress={saveCurrentSearch}>
             <Ionicons name="bookmark-outline" size={16} color={colors.primary} />
@@ -820,6 +869,7 @@ const HomeScreen: React.FC = () => {
           </TouchableOpacity>
         </View>
       </Animated.View>
+      ) : null}
 
       {searchHistory.length ? (
         <View style={styles.section}>
@@ -945,12 +995,8 @@ const HomeScreen: React.FC = () => {
         )}
       </View>
 
-      {renderCarousel(t('featured_title'), featuredProperties)}
-      {renderCarousel(t('home_recommended_title'), recommendedProperties)}
-      {renderCarousel(t('home_new_matches_title'), newMatches)}
       {renderCarousel(t('home_recent_title'), recentProperties)}
       {renderCarousel(t('home_recent_views_title'), recentViewedProperties)}
-      {renderCarousel(t('home_favorites_title'), favoriteProperties)}
 
       <View style={styles.resultHeading}>
         <View style={styles.resultHeadingCopy}>
@@ -983,38 +1029,6 @@ const HomeScreen: React.FC = () => {
           </TouchableOpacity>
         ))}
       </View>
-
-      {!currentUser ? (
-        <TouchableOpacity
-          style={styles.signInBanner}
-          onPress={() => navigation.navigate('MainTabs', { screen: 'Profile' })}
-        >
-          <View style={styles.signInIcon}>
-            <Ionicons name="person-outline" size={19} color={colors.primary} />
-          </View>
-          <View style={styles.signInCopy}>
-            <Text style={styles.signInTitle}>{t('home_connect_title')}</Text>
-            <Text style={styles.signInSubtitle}>{t('home_connect_sub')}</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.onSurfaceMuted} />
-        </TouchableOpacity>
-      ) : null}
-
-      {currentUser && currentUser.role !== 'AGENT' && currentUser.role !== 'ADMIN' && (
-        <TouchableOpacity
-          style={styles.publishBanner}
-          onPress={openPublish}
-        >
-          <View style={styles.publishIcon}>
-            <Ionicons name="add" size={21} color={colors.onGold} />
-          </View>
-          <View style={styles.publishCopy}>
-            <Text style={styles.publishTitle}>{t('home_publish_card_title')}</Text>
-            <Text style={styles.publishSubtitle}>{t('home_publish_card_sub')}</Text>
-          </View>
-          <Ionicons name="arrow-forward" size={18} color={colors.onBrand} />
-        </TouchableOpacity>
-      )}
     </View>
   );
 
@@ -1050,7 +1064,7 @@ const HomeScreen: React.FC = () => {
   };
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
       <OfflineBanner />
       {syncError ? (
         <View
@@ -1089,12 +1103,14 @@ const HomeScreen: React.FC = () => {
         data={hydrated ? filteredProperties.slice(0, visibleCount) : []}
         keyExtractor={property => property.id}
         renderItem={({ item }) => (
-          <PropertyCard
-            property={item}
-            cardWidth={numColumns > 1 ? gridCardWidth : undefined}
-            isFeatured={isFeaturedProperty(item)}
-            onPress={() => openProperty(item)}
-          />
+          <View style={numColumns === 1 ? styles.singleColumnRow : undefined}>
+            <PropertyCard
+              property={item}
+              cardWidth={numColumns > 1 ? gridCardWidth : contentWidth - SPACING.lg * 2}
+              isFeatured={isFeaturedProperty(item)}
+              onPress={() => openProperty(item)}
+            />
+          </View>
         )}
         ListHeaderComponent={renderHeader}
         ListEmptyComponent={renderEmpty}
@@ -1109,6 +1125,38 @@ const HomeScreen: React.FC = () => {
                 <Ionicons name="chevron-down" size={17} color={colors.primary} />
               </TouchableOpacity>
             ) : null}
+            {!currentUser ? (
+              <TouchableOpacity
+                style={styles.signInBanner}
+                onPress={() => navigation.navigate('MainTabs', { screen: 'Profile' })}
+              >
+                <View style={styles.signInIcon}>
+                  <Ionicons name="person-outline" size={19} color={colors.primary} />
+                </View>
+                <View style={styles.signInCopy}>
+                  <Text style={styles.signInTitle}>{t('home_connect_title')}</Text>
+                  <Text style={styles.signInSubtitle}>{t('home_connect_sub')}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.onSurfaceMuted} />
+              </TouchableOpacity>
+            ) : null}
+            {currentUser && currentUser.role !== 'AGENT' && currentUser.role !== 'ADMIN' && (
+              <TouchableOpacity
+                style={styles.publishBanner}
+                onPress={openPublish}
+              >
+                <View style={styles.publishIcon}>
+                  <Ionicons name="add" size={21} color={colors.onGold} />
+                </View>
+                <View style={styles.publishCopy}>
+                  <Text style={styles.publishTitle}>{t('home_publish_card_title')}</Text>
+                  <Text style={styles.publishSubtitle}>{t('home_publish_card_sub')}</Text>
+                </View>
+                <Ionicons name="arrow-forward" size={18} color={colors.onBrand} />
+              </TouchableOpacity>
+            )}
+            {renderCarousel(t('featured_title'), featuredProperties)}
+            {renderCarousel(t('home_new_matches_title'), newMatches)}
             {width < 1360 && smartGuideEnabled ? (
               <View style={styles.smartGuideFooterRow} testID="home-smart-guide-inline">
                 <SmartGuideFloatingButton onPress={openSmartGuide} />
@@ -1229,16 +1277,17 @@ const baseStyles = StyleSheet.create({
     paddingTop: SPACING.md,
     alignItems: 'flex-end',
   },
-  listingsGridRow: { paddingHorizontal: SPACING.md, gap: SPACING.md },
+  listingsGridRow: { paddingHorizontal: SPACING.lg, gap: SPACING.md },
+  singleColumnRow: { paddingHorizontal: SPACING.lg },
   hero: {
-    height: 360,
-    marginHorizontal: SPACING.md,
+    height: 296,
+    marginHorizontal: SPACING.lg,
     marginTop: SPACING.sm,
     borderRadius: RADIUS.xl,
     overflow: 'hidden',
     backgroundColor: COLORS.premiumDarkBlue,
   },
-  heroCompact: { height: 330 },
+  heroCompact: { height: 272 },
   heroImage: { flex: 1 },
   heroImageCorners: { borderRadius: RADIUS.xl },
   heroScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(8, 24, 42, 0.18)' },
@@ -1273,61 +1322,84 @@ const baseStyles = StyleSheet.create({
   },
   heroTitle: {
     color: COLORS.white,
-    fontSize: 34,
-    lineHeight: 40,
+    fontSize: 28,
+    lineHeight: 34,
     fontWeight: '800',
-    letterSpacing: -0.8,
-    maxWidth: 350,
+    letterSpacing: -0.6,
+    maxWidth: 340,
   },
-  heroTitleCompact: { fontSize: 30, lineHeight: 36 },
+  heroTitleCompact: { fontSize: 24, lineHeight: 30 },
   heroTitleAccent: { color: COLORS.premiumGoldLight },
   heroSubtitle: {
-    color: 'rgba(255,255,255,0.82)',
-    fontSize: 13,
-    lineHeight: 19,
+    color: 'rgba(255,255,255,0.86)',
+    fontSize: 14,
+    lineHeight: 20,
     marginTop: SPACING.sm,
-    maxWidth: 310,
+    maxWidth: 320,
   },
   heroCta: {
     marginTop: SPACING.lg,
     alignSelf: 'flex-start',
-    minHeight: 42,
-    paddingHorizontal: SPACING.lg,
+    minHeight: 44,
+    paddingHorizontal: SPACING.xl,
     borderRadius: RADIUS.full,
     backgroundColor: COLORS.premiumGoldLight,
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.sm,
   },
-  heroCtaText: { color: COLORS.premiumDarkBlue, fontSize: 13, fontWeight: '800' },
+  heroCtaText: { color: COLORS.premiumDarkBlue, fontSize: 14, fontWeight: '800' },
+  searchToggleWrap: {
+    marginHorizontal: SPACING.lg,
+    marginTop: SPACING.lg,
+  },
+  searchToggleButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm + 2,
+    borderRadius: RADIUS.xl,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    shadowColor: COLORS.premiumShadow,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  searchToggleLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: SPACING.md, minWidth: 0 },
+  searchToggleRight: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   searchCard: {
-    marginHorizontal: SPACING.md,
-    marginTop: SPACING.md,
+    marginHorizontal: SPACING.lg,
+    marginTop: SPACING.sm,
     padding: SPACING.lg,
     borderRadius: RADIUS.xl,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
     shadowColor: COLORS.premiumShadow,
-    shadowOffset: { width: 0, height: 7 },
+    shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.08,
     shadowRadius: 16,
     elevation: 3,
   },
   searchTitleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.md, gap: SPACING.md },
   searchTitleIcon: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.primaryContainer,
     alignItems: 'center',
     justifyContent: 'center',
   },
   searchTitleCopy: { flex: 1 },
-  searchTitle: { ...typography.subtitle, color: COLORS.onSurface },
-  searchSubtitle: { ...typography.caption, color: COLORS.onSurfaceMuted, marginTop: 2 },
-  smartSearchVoiceHint: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, marginTop: SPACING.xs },
-  smartSearchVoiceHintText: { flex: 1, color: COLORS.onSurfaceMuted, fontSize: 10 },
+  searchTitle: { ...typography.subtitle, fontSize: 17, color: COLORS.onSurface },
+  searchSubtitle: { ...typography.body, fontSize: 13, color: COLORS.onSurfaceMuted, marginTop: 2 },
+  smartSearchVoiceHint: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, marginTop: SPACING.sm },
+  smartSearchVoiceHintText: { flex: 1, color: COLORS.onSurfaceMuted, fontSize: 12, lineHeight: 16 },
   smartSearchPanel: {
     marginTop: SPACING.sm,
     padding: SPACING.sm,
@@ -1339,12 +1411,12 @@ const baseStyles = StyleSheet.create({
   },
   smartSearchPanelHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACING.sm },
   smartSearchTitleRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
-  smartSearchPanelTitle: { color: COLORS.onSurface, fontSize: 12, fontWeight: '700' },
-  smartSearchClearText: { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
+  smartSearchPanelTitle: { color: COLORS.onSurface, fontSize: 13, fontWeight: '700' },
+  smartSearchClearText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
   smartSearchChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.xs },
   smartSearchChip: {
     maxWidth: '100%',
-    minHeight: 30,
+    minHeight: 32,
     paddingHorizontal: SPACING.sm,
     borderRadius: RADIUS.full,
     backgroundColor: COLORS.primaryContainer,
@@ -1352,79 +1424,100 @@ const baseStyles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING.xs,
   },
-  smartSearchChipText: { flexShrink: 1, color: COLORS.onPrimaryContainer, fontSize: 10, fontWeight: '600' },
-  smartSearchNotice: { color: COLORS.warning, fontSize: 11, lineHeight: 16 },
+  smartSearchChipText: { flexShrink: 1, color: COLORS.onPrimaryContainer, fontSize: 12, fontWeight: '600' },
+  smartSearchNotice: { color: COLORS.warning, fontSize: 12, lineHeight: 17 },
   smartSearchSuggestions: { marginTop: SPACING.sm, gap: SPACING.xs },
-  smartSearchSuggestionTitle: { color: COLORS.onSurfaceMuted, fontSize: 11, fontWeight: '700' },
+  smartSearchSuggestionTitle: { color: COLORS.onSurfaceMuted, fontSize: 12, fontWeight: '700' },
   smartSearchSuggestionChip: { backgroundColor: COLORS.surfaceAlt, borderWidth: 1, borderColor: COLORS.border },
   locationRow: { flexDirection: 'row', gap: SPACING.sm, marginTop: SPACING.md },
   locationButton: {
     flex: 1,
     minWidth: 0,
-    minHeight: 44,
+    minHeight: 46,
     borderRadius: RADIUS.md,
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.surfaceMuted,
-    paddingHorizontal: SPACING.sm,
+    paddingHorizontal: SPACING.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.xs,
   },
-  locationButtonText: { flex: 1, color: COLORS.onSurface, fontSize: 12, fontWeight: '600' },
+  locationButtonText: { flex: 1, color: COLORS.onSurface, fontSize: 13, fontWeight: '600' },
   filterDivider: { height: 1, backgroundColor: COLORS.border, marginVertical: SPACING.md },
   budgetHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  budgetLabelRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
-  filterLabel: { color: COLORS.onSurface, fontSize: 13, fontWeight: '700' },
-  resetText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
-  budgetRow: { flexDirection: 'row', alignItems: 'center', marginTop: SPACING.sm },
+  advancedToggleButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingVertical: SPACING.xs,
+  },
+  filterCountBadge: {
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 6,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterCountBadgeText: { color: COLORS.onBrand, fontSize: 11, fontWeight: '700' },
+  advancedFiltersWrap: { marginTop: SPACING.md, gap: SPACING.sm },
+  advancedSectionLabel: { color: COLORS.onSurfaceMuted, fontSize: 12, fontWeight: '700' },
+  filterLabel: { color: COLORS.onSurface, fontSize: 14, fontWeight: '700' },
+  resetText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
+  budgetRow: { flexDirection: 'row', alignItems: 'center' },
   budgetInputWrap: {
     flex: 1,
     minWidth: 0,
-    minHeight: 60,
+    minHeight: 56,
     borderRadius: RADIUS.md,
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.surfaceMuted,
     paddingHorizontal: SPACING.sm,
-    paddingVertical: 5,
+    paddingVertical: 6,
+    justifyContent: 'center',
   },
-  budgetHint: { color: COLORS.onSurfaceMuted, fontSize: 10, fontWeight: '600' },
-  budgetInput: { flex: 1, padding: 0, marginTop: 2, color: COLORS.onSurface, fontSize: 13, fontWeight: '700' },
-  currencySuffix: { position: 'absolute', right: 8, bottom: 8, color: COLORS.onSurfaceSoft, fontSize: 9 },
-  budgetRangeDash: { width: 16, height: 1, backgroundColor: COLORS.borderStrong, marginHorizontal: SPACING.xs },
-  minimumFiltersRow: { flexDirection: 'row', gap: SPACING.sm, marginTop: SPACING.sm },
+  budgetInputRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  budgetHint: { color: COLORS.onSurfaceMuted, fontSize: 11, fontWeight: '600' },
+  budgetInput: { flex: 1, minWidth: 0, padding: 0, color: COLORS.onSurface, fontSize: 14, fontWeight: '700' },
+  currencySuffix: { color: COLORS.onSurfaceSoft, fontSize: 11, fontWeight: '600' },
+  budgetRangeDash: { width: 12, height: 1, backgroundColor: COLORS.borderStrong, marginHorizontal: SPACING.xs },
+  minimumFiltersRow: { flexDirection: 'row', gap: SPACING.sm },
   minimumInputWrap: {
     flex: 1,
     minWidth: 0,
-    minHeight: 55,
+    minHeight: 56,
     borderRadius: RADIUS.md,
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.surfaceMuted,
     paddingHorizontal: SPACING.sm,
-    paddingVertical: 5,
+    paddingVertical: 6,
+    justifyContent: 'center',
   },
-  minimumInputRow: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 3 },
-  minimumInput: { flex: 1, padding: 0, color: COLORS.onSurface, fontSize: 13, fontWeight: '700' },
-  minimumUnit: { color: COLORS.onSurfaceSoft, fontSize: 9 },
+  minimumInputRow: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 4, marginTop: 2 },
+  minimumInput: { flex: 1, minWidth: 0, padding: 0, color: COLORS.onSurface, fontSize: 14, fontWeight: '700' },
+  minimumUnit: { color: COLORS.onSurfaceSoft, fontSize: 11, fontWeight: '600' },
   searchActions: { flexDirection: 'row', gap: SPACING.sm, marginTop: SPACING.md },
   saveSearchButton: {
     flex: 1,
-    minHeight: 44,
+    minHeight: 46,
     borderRadius: RADIUS.md,
     borderWidth: 1,
     borderColor: COLORS.border,
+    paddingHorizontal: SPACING.sm,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: SPACING.xs,
   },
-  saveSearchText: { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
+  saveSearchText: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
   searchSubmit: {
-    minWidth: 114,
-    minHeight: 44,
-    paddingHorizontal: SPACING.md,
+    minWidth: 124,
+    minHeight: 46,
+    paddingHorizontal: SPACING.lg,
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.primary,
     flexDirection: 'row',
@@ -1432,8 +1525,8 @@ const baseStyles = StyleSheet.create({
     justifyContent: 'center',
     gap: SPACING.sm,
   },
-  searchSubmitText: { color: COLORS.onBrand, fontSize: 12, fontWeight: '700' },
-  section: { marginTop: SPACING.xl },
+  searchSubmitText: { color: COLORS.onBrand, fontSize: 13, fontWeight: '700' },
+  section: { marginTop: SPACING.xxl },
   sectionHeading: {
     paddingHorizontal: SPACING.lg,
     marginBottom: SPACING.md,
@@ -1441,8 +1534,8 @@ const baseStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  sectionTitle: { ...typography.subtitle, color: COLORS.onSurface, fontSize: 17 },
-  sectionAction: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
+  sectionTitle: { ...typography.subtitle, color: COLORS.onSurface, fontSize: 18, lineHeight: 24 },
+  sectionAction: { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
   chipList: { paddingHorizontal: SPACING.lg, gap: SPACING.sm },
   historyChip: {
     maxWidth: 190,
@@ -1468,8 +1561,8 @@ const baseStyles = StyleSheet.create({
   savedSearchText: { color: COLORS.onPrimaryContainer, fontSize: 12, fontWeight: '700', flexShrink: 1 },
   categoryList: { paddingHorizontal: SPACING.lg, gap: SPACING.sm },
   categoryCard: {
-    width: 142,
-    minHeight: 125,
+    width: 132,
+    minHeight: 112,
     padding: SPACING.md,
     borderRadius: RADIUS.lg,
     borderWidth: 1,
@@ -1487,12 +1580,12 @@ const baseStyles = StyleSheet.create({
     marginBottom: SPACING.sm,
   },
   categoryIconWrapActive: { backgroundColor: COLORS.overlayWhite20 },
-  categoryName: { color: COLORS.onSurface, fontSize: 13, fontWeight: '700' },
+  categoryName: { color: COLORS.onSurface, fontSize: 14, fontWeight: '700' },
   categoryNameActive: { color: COLORS.onBrand },
-  categoryCount: { color: COLORS.onSurfaceMuted, fontSize: 10, marginTop: SPACING.xs },
+  categoryCount: { color: COLORS.onSurfaceMuted, fontSize: 12, marginTop: SPACING.xs },
   categoryCountActive: { color: COLORS.onBrandMuted },
   neighborhoodChip: {
-    minHeight: 36,
+    minHeight: 38,
     borderRadius: RADIUS.full,
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -1502,10 +1595,10 @@ const baseStyles = StyleSheet.create({
     gap: SPACING.xs,
   },
   neighborhoodChipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  neighborhoodChipText: { color: COLORS.onSurface, fontSize: 12, fontWeight: '600' },
+  neighborhoodChipText: { color: COLORS.onSurface, fontSize: 13, fontWeight: '600' },
   neighborhoodChipTextActive: { color: COLORS.onBrand },
-  mutedNote: { paddingHorizontal: SPACING.lg, color: COLORS.onSurfaceMuted, fontSize: 12 },
-  carouselContent: { paddingHorizontal: SPACING.md, paddingBottom: SPACING.xs },
+  mutedNote: { paddingHorizontal: SPACING.lg, color: COLORS.onSurfaceMuted, fontSize: 13 },
+  carouselContent: { paddingHorizontal: SPACING.lg, paddingBottom: SPACING.xs, gap: SPACING.md },
   resultHeading: {
     paddingHorizontal: SPACING.lg,
     marginTop: SPACING.xxl,
@@ -1515,7 +1608,7 @@ const baseStyles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   resultHeadingCopy: { flex: 1 },
-  resultCount: { color: COLORS.onSurfaceMuted, fontSize: 11, marginTop: 3 },
+  resultCount: { color: COLORS.onSurfaceMuted, fontSize: 13, marginTop: 3 },
   clearFiltersButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1523,7 +1616,7 @@ const baseStyles = StyleSheet.create({
     paddingHorizontal: SPACING.sm,
     paddingVertical: SPACING.xs,
   },
-  clearFiltersText: { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
+  clearFiltersText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
   sortRow: { flexDirection: 'row', gap: SPACING.sm, paddingHorizontal: SPACING.lg, marginBottom: SPACING.md },
   sortChip: {
     paddingHorizontal: SPACING.md,
@@ -1532,7 +1625,7 @@ const baseStyles = StyleSheet.create({
     backgroundColor: COLORS.surfaceAlt,
   },
   sortChipActive: { backgroundColor: COLORS.primaryContainer },
-  sortChipText: { color: COLORS.onSurfaceMuted, fontSize: 11, fontWeight: '600' },
+  sortChipText: { color: COLORS.onSurfaceMuted, fontSize: 12, fontWeight: '600' },
   sortChipTextActive: { color: COLORS.onPrimaryContainer },
   signInBanner: {
     marginHorizontal: SPACING.lg,
@@ -1556,8 +1649,8 @@ const baseStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   signInCopy: { flex: 1 },
-  signInTitle: { color: COLORS.onSurface, fontSize: 13, fontWeight: '700' },
-  signInSubtitle: { color: COLORS.onSurfaceMuted, fontSize: 11, marginTop: 3 },
+  signInTitle: { color: COLORS.onSurface, fontSize: 14, fontWeight: '700' },
+  signInSubtitle: { color: COLORS.onSurfaceMuted, fontSize: 12, marginTop: 3 },
   publishBanner: {
     marginHorizontal: SPACING.lg,
     marginTop: SPACING.md,
@@ -1578,8 +1671,8 @@ const baseStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   publishCopy: { flex: 1 },
-  publishTitle: { color: COLORS.onBrand, fontSize: 13, fontWeight: '700' },
-  publishSubtitle: { color: COLORS.onBrandMuted, fontSize: 11, marginTop: 3 },
+  publishTitle: { color: COLORS.onBrand, fontSize: 14, fontWeight: '700' },
+  publishSubtitle: { color: COLORS.onBrandMuted, fontSize: 12, marginTop: 3 },
   loadingWrap: { padding: SPACING.lg, gap: SPACING.md },
   skeletonCard: { height: 280, width: '100%' },
   emptyState: { marginHorizontal: SPACING.lg, borderRadius: RADIUS.lg, backgroundColor: COLORS.surface },

@@ -55,9 +55,15 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
 
   const cardWidth = cardWidthProp ?? (compact ? Math.min(width * 0.8, 340) : Math.min(width - 32, 480));
   const carouselWidth = Math.max(1, cardWidth - 2);
-  const imageHeight = compact ? 176 : cardWidth >= 340 ? Math.min(270, Math.round(cardWidth * 0.56)) : 205;
   const isNarrowCard = cardWidth < 220;
   const isCompactFooter = cardWidth <= 250;
+  const imageHeight = compact
+    ? 132
+    : isNarrowCard
+      ? Math.max(128, Math.round(cardWidth * 0.78))
+      : cardWidth >= 340
+        ? Math.min(270, Math.round(cardWidth * 0.56))
+        : 196;
   const { toggleFavorite, isFavorite, propertyStats, tType, t, language } = useApp();
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -295,7 +301,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
           </View>
           {renderBadge()}
         </View>
-        {imageStatusLabel ? (
+        {!isNarrowCard && imageStatusLabel ? (
           <View
             style={[
               styles.statusBadgeRow,
@@ -317,6 +323,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
             isNarrowCard && styles.favoriteButtonNarrow,
             favorite && styles.favoriteButtonActive,
           ]}
+          hitSlop={isNarrowCard ? { top: 6, right: 6, bottom: 6, left: 6 } : undefined}
           activeOpacity={0.82}
           onPress={(event) => {
             event.stopPropagation?.();
@@ -336,12 +343,14 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
           testID="favorite-button"
         >
           <Animated.View style={favoriteAnimatedStyle}>
-            <Ionicons name={favorite ? 'heart' : 'heart-outline'} size={20} color={favorite ? themeColors.danger : themeColors.onSurface} />
+            <Ionicons name={favorite ? 'heart' : 'heart-outline'} size={isNarrowCard ? 17 : 20} color={favorite ? themeColors.danger : themeColors.onSurface} />
           </Animated.View>
         </TouchableOpacity>
-        <View style={[styles.likesBadge, isNarrowCard && styles.likesBadgeNarrow, likes === 0 && styles.likesBadgeEmpty]}>
-          <Text style={[styles.likesText, likes === 0 && styles.likesTextEmpty]}>{likes}</Text>
-        </View>
+        {(!isNarrowCard || likes > 0) && (
+          <View style={[styles.likesBadge, isNarrowCard && styles.likesBadgeNarrow, likes === 0 && styles.likesBadgeEmpty]}>
+            <Text style={[styles.likesText, likes === 0 && styles.likesTextEmpty]}>{likes}</Text>
+          </View>
+        )}
         {displayImages.length > 1 && (
           <>
             <View
@@ -418,23 +427,23 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
         accessibilityRole="button"
         accessibilityLabel={`${t('view_details')}: ${property.title}`}
       >
-        <Text style={styles.title}>{property.title}</Text>
+        <Text style={[styles.title, (isNarrowCard || compact) && styles.titleNarrow]} numberOfLines={2}>{property.title}</Text>
         <View style={styles.locationRow}>
-          <Ionicons name="location" size={14} color={themeColors.onSurfaceSoft} />
-          <Text style={styles.location}>{locationLabel}</Text>
+          <Ionicons name="location" size={13} color={themeColors.onSurfaceSoft} />
+          <Text style={styles.location} numberOfLines={1}>{locationLabel}</Text>
         </View>
-        {neighborhoodLabel && (
+        {neighborhoodLabel && !isNarrowCard && (
           <View style={styles.neighborhoodBadge}>
             <Ionicons name="navigate" size={12} color={themeColors.primary} />
-            <Text style={styles.neighborhoodBadgeText}>{neighborhoodLabel}</Text>
+            <Text style={styles.neighborhoodBadgeText} numberOfLines={1}>{neighborhoodLabel}</Text>
           </View>
         )}
         <View style={[styles.metaRow, isNarrowCard && styles.metaRowNarrow]}>
           <View style={styles.metaTag}>
-            <Ionicons name="pricetag" size={12} color={themeColors.primary} />
+            <Ionicons name="pricetag" size={11} color={themeColors.primary} />
             <Text style={styles.metaTagText}>{statusLabel}</Text>
           </View>
-          {!compact && publishedLabel.length > 0 && (
+          {!compact && !isNarrowCard && publishedLabel.length > 0 && (
             <Text style={[styles.metaDate, isNarrowCard && styles.metaDateNarrow]} numberOfLines={1}>
               {t('published_on')} {publishedLabel}
             </Text>
@@ -442,7 +451,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
         </View>
 
         {!compact && (
-          <View style={styles.details}>
+          <View style={[styles.details, isNarrowCard && styles.detailsNarrow]}>
             {property.bedrooms !== undefined && (
               <View style={styles.detailItem}>
                 <Ionicons name="bed" size={14} color={themeColors.onSurfaceSoft} />
@@ -473,7 +482,7 @@ const PropertyCard: React.FC<PropertyCardProps> = ({
           <View style={[styles.priceActions, isCompactFooter && styles.priceActionsFull]}>
             {!compact && (
               <TouchableOpacity
-                style={[styles.detailsButton, isCompactFooter && styles.detailsButtonFull]}
+                style={[styles.detailsButton, isCompactFooter && styles.detailsButtonFull, isNarrowCard && styles.detailsButtonNarrow]}
                 onPress={(event) => {
                   event.stopPropagation?.();
                   onPress();
@@ -788,8 +797,11 @@ const baseStyles = StyleSheet.create({
     elevation: 6,
   },
   favoriteButtonNarrow: {
-    top: 10,
-    right: 10,
+    top: 8,
+    right: 8,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
   },
   favoriteButtonActive: {
     backgroundColor: COLORS.surfaceAlt,
@@ -805,8 +817,8 @@ const baseStyles = StyleSheet.create({
     borderRadius: 10,
   },
   likesBadgeNarrow: {
-    top: 62,
-    right: 10,
+    top: 48,
+    right: 8,
   },
   likesBadgeEmpty: {
     backgroundColor: COLORS.scrimSoft,
@@ -824,16 +836,23 @@ const baseStyles = StyleSheet.create({
     minHeight: 156,
   },
   contentNarrow: {
-    padding: SPACING.md,
+    padding: SPACING.sm + 2,
+    minHeight: 0,
   },
   contentCompact: {
-    paddingVertical: 10,
+    padding: SPACING.sm + 2,
+    paddingVertical: 8,
     minHeight: 0,
   },
   title: {
     ...typography.subtitle,
     color: COLORS.onSurface,
     marginBottom: 6,
+  },
+  titleNarrow: {
+    fontSize: 14,
+    lineHeight: 19,
+    marginBottom: 4,
   },
   locationRow: {
     flexDirection: 'row',
@@ -907,6 +926,10 @@ const baseStyles = StyleSheet.create({
     marginBottom: 10,
     flexWrap: 'wrap',
   },
+  detailsNarrow: {
+    gap: 8,
+    marginBottom: 8,
+  },
   detailItem: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -928,7 +951,7 @@ const baseStyles = StyleSheet.create({
     alignItems: 'stretch',
   },
   priceNarrow: {
-    fontSize: 16,
+    fontSize: 15,
   },
   priceActions: {
     flexDirection: 'row',
@@ -947,6 +970,10 @@ const baseStyles = StyleSheet.create({
   },
   detailsButtonFull: {
     width: '100%',
+  },
+  detailsButtonNarrow: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   detailsButtonText: {
     fontSize: 12,
