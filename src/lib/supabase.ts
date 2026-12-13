@@ -45,6 +45,13 @@ export const matchesAuthCallbackUrl = (url: string | null, callbackUrl: string) 
   try {
     const parsedUrl = new URL(url);
     const parsedCallback = new URL(callbackUrl);
+    if (parsedCallback.protocol !== 'http:' && parsedCallback.protocol !== 'https:') {
+      return (
+        parsedUrl.protocol === parsedCallback.protocol &&
+        parsedUrl.host === parsedCallback.host &&
+        parsedUrl.pathname === parsedCallback.pathname
+      );
+    }
     return (
       parsedUrl.origin === parsedCallback.origin &&
       parsedUrl.pathname === parsedCallback.pathname

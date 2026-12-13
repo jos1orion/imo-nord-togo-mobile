@@ -130,4 +130,35 @@ describe('OAuth callback exchange', () => {
     expect(getAuthFailureKind(invalid?.error)).toBe('invalid_callback');
     expect(exchangeCalls).toEqual([]);
   });
+
+  it('supports implicit flow callback with access_token and refresh_token', async () => {
+    let setSessionCall: any = null;
+    const client = {
+      auth: {
+        setSession: async (tokens: any) => {
+          setSessionCall = tokens;
+          return { data: { session: { user: { id: 'auth-user-1' } } }, error: null };
+        },
+      },
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: { id: 'auth-user-1' }, error: null }),
+          }),
+        }),
+      }),
+    } as unknown as SupabaseClient;
+
+    const result = await exchangeAuthCallbackWithClient(
+      client,
+      'imonordtogo://auth/callback#access_token=test-access-token&refresh_token=test-refresh-token',
+      { requireProfile: true }
+    );
+
+    expect(setSessionCall).toEqual({
+      access_token: 'test-access-token',
+      refresh_token: 'test-refresh-token',
+    });
+    expect(result).toEqual({ error: null });
+  });
 });

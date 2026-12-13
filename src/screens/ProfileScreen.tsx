@@ -329,19 +329,31 @@ const ProfileScreen: React.FC = () => {
         authStage = 'completing the Supabase session';
         const sessionResult = await exchangeAuthCallback(result.url);
         if (!sessionResult) {
-          const { data, error: sessionError } = await supabase.auth.getSession();
+          const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
           if (sessionError) throw sessionError;
-          if (!data.session) {
+          if (!sessionData.session) {
             throw new AuthFlowError('invalid_callback');
           }
         }
         if (sessionResult?.error) throw sessionResult.error;
-      } else if (result.type !== 'cancel' && result.type !== 'dismiss') {
-        logger.warn('Google sign-in ended without completing authentication.', {
-          resultType: result.type,
-        });
+      } else {
+        // En cas de dismiss, cancel ou autre retour sur Android:
+        // Vérifions si le Deep Link a établi la session via le handler global (App.tsx)
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (!sessionData?.session && result.type !== 'cancel' && result.type !== 'dismiss') {
+          logger.warn('Google sign-in ended without completing authentication.', {
+            resultType: result.type,
+          });
+        }
       }
     } catch (error) {
+      // Si une session active existe malgré l'erreur d'échange (ex: déduplication), ne pas afficher d'erreur
+      try {
+        const { data: currentSession } = await supabase.auth.getSession();
+        if (currentSession?.session) return;
+      } catch {
+        // ignore
+      }
       const failureKind = getAuthFailureKind(error);
       logger.error(`Google sign-in failed while ${authStage}.`, { failureKind });
       setAuthError(t(getAuthFailureMessageKey(error)));

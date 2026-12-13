@@ -139,14 +139,18 @@ export const exchangeAuthCallbackWithClient = async (
 
   const code =
     callbackUrl.searchParams.get('code') || fragmentParams.get('code');
-  if (!code) return null;
 
-  const existingExchange = authCodeExchanges.get(code);
-  if (existingExchange) return existingExchange;
+  const accessToken =
+    callbackUrl.searchParams.get('access_token') || fragmentParams.get('access_token');
+  const refreshToken =
+    callbackUrl.searchParams.get('refresh_token') || fragmentParams.get('refresh_token');
 
-  const exchange = client.auth.exchangeCodeForSession(code).then(
-    async ({ data, error }) => {
-      clearAuthExchange(code);
+  if (!code && accessToken && refreshToken) {
+    try {
+      const { data, error } = await client.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+      });
       if (error) return { error };
       if (!requireProfile) return { error: null };
       if (!data.session?.user) return { error: new AuthFlowError('invalid_callback') };
@@ -160,9 +164,61 @@ export const exchangeAuthCallbackWithClient = async (
       return profile
         ? { error: null }
         : { error: new AuthFlowError('missing_profile') };
-    },
-    error => {
+    } catch (setSessionErr) {
+      return { error: setSessionErr instanceof Error ? setSessionErr : new Error('Set session failed') };
+    }
+  }
+
+  if (!code) return null;
+
+  const existingExchange = authCodeExchanges.get(code);
+  if (existingExchange) return existingExchange;
+
+  const exchange = client.auth.exchangeCodeForSession(code).then(
+    async ({ data, error }) => {
       clearAuthExchange(code);
+      if (error) {
+        try {
+          const { data: sessionData } = await client.auth.getSession();
+          if (sessionData?.session?.user) {
+            if (!requireProfile) return { error: null };
+            const { data: profile } = await client
+              .from('profiles')
+              .select('id')
+              .eq('id', sessionData.session.user.id)
+              .maybeSingle();
+            return profile
+              ? { error: null }
+              : { error: new AuthFlowError('missing_profile') };
+          }
+        } catch {
+          // ignore session fallback check
+        }
+        return { error };
+      }
+      if (!requireProfile) return { error: null };
+      if (!data.session?.user) return { error: new AuthFlowError('invalid_callback') };
+
+      const { data: profile, error: profileError } = await client
+        .from('profiles')
+        .select('id')
+        .eq('id', data.session.user.id)
+        .maybeSingle();
+      if (profileError) return { error: profileError };
+      return profile
+        ? { error: null }
+        : { error: new AuthFlowError('missing_profile') };
+    },
+    async error => {
+      clearAuthExchange(code);
+      try {
+        const { data: sessionData } = await client.auth.getSession();
+        if (sessionData?.session?.user) {
+          return { error: null };
+        }
+      } catch {
+        // ignore session fallback check
+      }
       return { error: error instanceof Error ? error : new Error('Authentication request failed.') };
     }
   );
